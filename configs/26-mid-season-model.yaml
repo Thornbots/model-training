@@ -1,0 +1,71 @@
+# 26-mid-season-model (yolo26s-pose, strictly sim-only training)
+task: pose
+mode: train
+model: yolo26s-pose.pt  # fine-tuned from exp_v9c_ft_mac_best.pt
+name: 26-mid-season-model
+
+# Dataset contract (strictly sim-only train/val/test; real_test is eval-only)
+dataset:
+  train_images: 8500  # sim-only (1,776 off-panel negatives, small panels 1/2/3/sentry)
+  val_images: 1000    # sim-only with 4-corner keypoints
+  test_images: 1200   # sim-only with 4-corner keypoints (includes 200 disjoint off-panel negs)
+  real_test_images: 2473  # real box-only eval (1,287 off-panel negs; excludes wide/hero & bad-GT frames)
+  kpt_shape: [4, 3]
+  flip_idx: [1, 0, 3, 2]
+  names:
+    0: blue_1
+    1: blue_2
+    2: blue_3
+    3: blue_sentry
+    4: red_1
+    5: red_2
+    6: red_3
+    7: red_sentry
+
+# Schedule & optimizer
+epochs: 24
+patience: 25
+batch: 16
+imgsz: 640
+optimizer: auto  # AdamW (lr=0.000833)
+cos_lr: true
+lr0: 0.0015
+lrf: 0.01
+warmup_epochs: 1.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+weight_decay: 0.0005
+amp: true
+deterministic: true
+seed: 0
+
+# Loss weights
+box: 8.5
+cls: 0.4
+pose: 12.0
+dfl: 1.5
+
+# Augmentations (v9_highrec: p_degrade=0.45, dark_invert=true)
+hsv_h: 0.025
+hsv_s: 0.55
+hsv_v: 0.45
+degrees: 10.0
+translate: 0.16
+scale: 0.55
+perspective: 0.0004
+flipud: 0.0
+fliplr: 0.0
+mosaic: 0.2
+close_mosaic: 8
+erasing: 0.03
+auto_augment: randaugment
+
+# Export contract (static 640x640, end2end [1, 300, 18] for TensorRT / Yolo26DecoderNode)
+export:
+  format: onnx
+  imgsz: 640
+  dynamic: false
+  nms: false
+  agnostic_nms: true
+  simplify: true
+  default_conf_threshold: 0.25
