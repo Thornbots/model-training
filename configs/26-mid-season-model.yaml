@@ -9,7 +9,7 @@ dataset:
   train_images: 8500  # sim-only (1,776 off-panel negatives, small panels 1/2/3/sentry)
   val_images: 1000    # sim-only with 4-corner keypoints
   test_images: 1200   # sim-only with 4-corner keypoints (includes 200 disjoint off-panel negs)
-  real_test_images: 2473  # real box-only eval (1,287 off-panel negs; excludes wide/hero & bad-GT frames)
+  real_test_images: 2460  # real box-only eval (1,278 off-panel negs; excludes wide/hero & bad-GT frames)
   kpt_shape: [4, 3]
   flip_idx: [1, 0, 3, 2]
   names:
