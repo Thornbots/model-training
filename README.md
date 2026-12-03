@@ -83,9 +83,12 @@ placeholders to revisit when it exists.
 
 ## Synthetic pipeline and releases
 
-- [Synthetic v8 pipeline](synthetic-v8/README.md): render, label check, splits, train, evaluate
+- [armor-gen](armor-gen/README.md): config-driven panel models (glTF), Blender renders,
+  label check and the [release gate](armor-gen/README.md#release-gate); used from v4 on
+- [Synthetic v8 pipeline](synthetic-v8/README.md): render, label check, splits, train, evaluate (v3)
 - Models: [26-mid-season-model](docs/26-mid-season-model.md) (v1),
-  [26-mid-season-model-v3](docs/26-mid-season-model-v3.md)
+  [26-mid-season-model-v3](docs/26-mid-season-model-v3.md),
+  [26-mid-season-model-v4](docs/26-mid-season-model-v4.md)
 - [Retraining for the new armor face](docs/new-armor-face.md)
 
 ## Legacy (YOLO11)

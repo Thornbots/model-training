@@ -30,44 +30,40 @@ change the class list everywhere at once: the dataset YAMLs, `NAMES` in
 [`target_selector`](https://github.com/Thornbots/thornbots_workspace/blob/nightly/thornbots_pkg/README.md#target_selector)
 team ranges.
 
-## 3. Build the real gate set first
+## 3. Real captures (information only)
 
-Label real captures from step 1 with the keypoint spec in the [README](../README.md#dataset-and-labelling-spec-armor-keypoints),
-holding out whole sessions. This set only gates releases; never train on it.
-Include empty frames (field, people, lights, our own robot) to measure false alarms.
+There will be no real dot-matrix dataset before the season, so releases are
+gated on synthetic data (step 6). When real captures exist, label them with the
+keypoint spec in the [README](../README.md#dataset-and-labelling-spec-armor-keypoints),
+holding out whole sessions, and report them beside the gate; never train on them.
 
 ## 4. Update the renderer
 
-In [`render_v8.py`](../synthetic-v8/render_v8.py):
-
-- Replace the face images (`<assets>/image/*.png`) with the measured digits.
-- Set the matrix material (`--faces matrix`) from the measurements: `grid`
-  (dots across the face), dot mask radius, tint, `Emission Strength` and the
-  `st_gain` range. Compare rendered and real crops of the same plate size and keep
-  the digit-to-background contrast in the real range; v3's sticker renders had
-  about 0.4× the real contrast at 15–40 px.
-- Update panel geometry in `attach_panel` (`spacing`, `length`, face scale) and
-  the CAD mesh if the module changed.
-- Render at the robot camera's colour resolution (640×480 on the robot today;
-  v3 used 848×480 renders). Run `check_labels_v8.py` on every split.
+Use [armor-gen](../armor-gen/README.md#new-face-drop-in-pngs-and-update-the-toml):
+drop one PNG per class into `armor-gen/faces/dot_matrix/`, set the face set's
+`style` and `emission_strength` from the measurements, and point
+`render.face_mix` at it. If the panel or bar dimensions changed, update
+`[geometry]` in `armor-gen/config/armor.toml` and `armor_geometry.yaml`
+together. Compare rendered and real crops of the same plate size and keep the
+digit-to-background contrast in the real range; v3's sticker renders had about
+0.4× the real contrast at 15–40 px. Every rendered split passes the 0.5 px
+label check.
 
 ## 5. Train
 
 Start from the latest checkpoint with a copy of
-[`run_26_mid_season_model_v3.sh`](../synthetic-v8/run_26_mid_season_model_v3.sh)
-pointed at the new splits. Pick the export size once: 832 matches v3; 640 is
-cheaper on the Orin. The ONNX must stay static end2end `[1,300,18]`.
+[`run_26_mid_season_model_v4.sh`](../armor-gen/run_26_mid_season_model_v4.sh)
+pointed at the new renders. The ONNX must stay static end2end `[1,300,18]`;
+the input shape must match the robot's `NETWORK_IMAGE_SIZE`.
 
 ## 6. Gate
 
-Run `eval_onnx.py --conf 0.10 0.15 0.20 0.25` on the run's held-out test split and the real gate
-set, for the new model and the deployed one. Ship only if, on the real set:
-
-- box recall and precision are at least the deployed model's at the chosen conf;
-- empty-frame false alarms do not rise;
-- ID accuracy at ≥ 20 px is at least 90% (smaller plates are mostly unreadable).
-
-Choose `CONFIDENCE_THRESHOLD` from the sweep.
+Run the [release gate](../armor-gen/README.md#release-gate): the fixed
+`gate` profile, rendered with the new face, evaluated with `eval_gate.py` for
+the new model and the deployed one, each at its own input size. Ship only if
+the new model's box recall is higher at equal or better precision and class
+accuracy. Report the real set too, but do not gate on it. Choose
+`CONFIDENCE_THRESHOLD` from the conf sweep.
 
 ## 7. Release
 
