@@ -2,7 +2,7 @@
 """Box evaluation on val_real_26_midseason (real RealSense/RM images, information only for v4).
 
 Copied from armor-synthetic-v8/eval_real_val.py; letterboxes to the model's own
-input shape (square or rectangular). Needs the robot decoder dylib and eval_bench.
+input shape (square or rectangular). Dependencies come from ARMOR_EVAL_DEPS.
 """
 import argparse
 import ctypes
@@ -16,9 +16,10 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-DEMO = Path(os.environ.get('YOLO26_DEMO', '/tmp/yolo26-demo.GElmug'))
+# Robot decoder (yolo26.dylib), onnx_armor_inference.py and eval_bench.py,
+# copied from /tmp/yolo26-demo.GElmug and armor-synthetic-v4.
+DEMO = Path(os.environ.get('ARMOR_EVAL_DEPS', '/Users/blaise/ros2_ws/scratch/armor-gen/eval-deps'))
 sys.path.insert(0, str(DEMO))
-sys.path.insert(0, os.environ.get('EVAL_BENCH_DIR', '/Users/blaise/ros2_ws/scratch/armor-synthetic-v4'))
 import eval_bench
 from onnx_armor_inference import decode_output
 

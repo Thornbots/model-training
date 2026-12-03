@@ -31,3 +31,15 @@ faces. Every model is letterboxed to its own input size. A candidate passes if
 its box recall at conf 0.25 is higher than each compared model's, with box
 precision and class accuracy on matched boxes each at least theirs. The real
 set (`val_real_26_midseason`) is reported for information only.
+
+## Evaluation tools
+
+- Gate, test and val: [`eval_gate.py`](../armor-gen/scripts/eval_gate.py),
+  self-contained (onnxruntime CPU, numpy decode of `output0`).
+- Real set: [`eval_real_val.py`](../armor-gen/scripts/eval_real_val.py), which
+  decodes with the robot's `yolo26.dylib` C decoder. It loads the dylib,
+  `onnx_armor_inference.py` and `eval_bench.py` from `ARMOR_EVAL_DEPS`
+  (default `scratch/armor-gen/eval-deps/` on the Mac mini, with the decoder
+  sources in `src/` and `include/`). They were copied from
+  `/tmp/yolo26-demo.GElmug` and `scratch/armor-synthetic-v4` so a `/tmp`
+  cleanup cannot break it. They are not in this repository.
