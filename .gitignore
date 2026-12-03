@@ -1,2 +1,2 @@
 /Icon-Detection-Test-*
-*.pt
+*.pt__pycache__/
