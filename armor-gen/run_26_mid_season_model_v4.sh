@@ -16,7 +16,7 @@ JOBS="${ARMOR_JOBS:-/Users/blaise/ros2_ws/scratch/armor-jobs}"
 V3="$JOBS/26-mid-season-model-v3/best.pt"
 RUNS="$ROOT/runs"
 NAME=26-mid-season-model-v4
-EPOCHS="${EPOCHS:-45}"
+EPOCHS="${EPOCHS:-40}"
 PY="$ARMOR_PYTHON"
 
 stage_render() {
