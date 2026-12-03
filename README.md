@@ -41,8 +41,9 @@ Box error visualisation works for `--task detect` only.
 
 ### Export contract
 
-Static 640x640 ONNX, NMS-free end2end head (`nms=False`, `dynamic=False`), input `images`
-`[1,3,640,640]`, output `output0`:
+Static square ONNX, NMS-free end2end head (`nms=False`, `dynamic=False`), input `images`
+`[1,3,S,S]` (640 by default; `26-mid-season-model-v3` uses 832, and the robot's
+`NETWORK_IMAGE_SIZE` must match), output `output0`:
 
 | task | output0 | row |
 | --- | --- | --- |
@@ -79,6 +80,13 @@ placeholders to revisit when it exists.
   letterboxes to 640x640 as the Isaac ROS encoder does, so keypoints stay consistent.
 - Cover distance, angle (including steep oblique views, which the pose head is for),
   spin, blur, lighting and both team colours; hold out whole sessions for val/test.
+
+## Synthetic pipeline and releases
+
+- [Synthetic v8 pipeline](synthetic-v8/README.md): render, label check, splits, train, evaluate
+- Models: [26-mid-season-model](docs/26-mid-season-model.md) (v1),
+  [26-mid-season-model-v3](docs/26-mid-season-model-v3.md)
+- [Retraining for the new armor face](docs/new-armor-face.md)
 
 ## Legacy (YOLO11)
 
