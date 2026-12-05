@@ -53,6 +53,10 @@ stage_eval() {
       "$PY" "$HERE/scripts/eval_gate.py" --model "$model" --list "$ARMOR_OUT/splits/$split.txt" \
         --conf 0.20 0.25 --out "$out/${tag}_${split}.json"
     done
+    if [ "$tag" = v4_960 ]; then
+      "$PY" "$HERE/scripts/gate_summary.py" --model v4 --eval "$out/${tag}_gate.json" \
+        --conf 0.25 --out "$ROOT/eval/v4.json"
+    fi
     for conf in 0.25 0.20; do
       "$PY" "$HERE/scripts/eval_real_val.py" --model "$model" --conf "$conf" \
         --list "$JOBS/val_real_26_midseason.txt" --out "$out/${tag}_real_c${conf}.json"
