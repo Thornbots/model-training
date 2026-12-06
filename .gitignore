@@ -1,2 +1,8 @@
 /Icon-Detection-Test-*
 *.pt
+__pycache__/
+# Rendered datasets, training runs, and exported weights stay local.
+/synthetic-data/
+/yolo26s_pose_realsense/
+*.onnx
+/armor-gen/target/
