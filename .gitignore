@@ -5,3 +5,4 @@ __pycache__/
 /synthetic-data/
 /yolo26s_pose_realsense/
 *.onnx
+/armor-gen/target/

@@ -1,0 +1,109 @@
+# armor-gen
+
+Builds synthetic armor-panel models from a TOML config and face images, then
+renders labelled YOLO-pose scenes with headless Blender. It replaces
+`synthetic-v8/render_v8.py`'s hard-coded panel with data, so a new armor face
+needs PNGs and a config change, not code. Scene randomisation (robots, arena,
+HDRI rooms, lighting, exposure, motion blur, distractors, unlit panels) is
+ported from v8 (`blender/render_armor.py`).
+
+| Path | Role |
+| --- | --- |
+| `src/` | Rust CLI: config, panel meshes (glTF), keypoints, manifest, Blender jobs, label check |
+| `config/armor.toml` | Geometry, 8-class contract, face sets, mounts, render profiles, splits |
+| `blender/render_armor.py` | Blender scene script driven by `manifest.json` |
+| `scripts/sensor_noise.py` | RealSense sensor model applied after rendering (v8) |
+| `scripts/build_splits.py` | Scene-grouped 12,000 / 1,500 / 1,500 + gate split lists and `v4.yaml` |
+| `scripts/train_v4.py` | Fine-tune and export static end2end ONNX (`[1,300,18]`) |
+| `scripts/eval_gate.py`, `scripts/eval_real_val.py` | Synthetic gate/test and real-set evaluation |
+| `scripts/overlay.py` | Label overlays for spot checks |
+| `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
+
+## Usage
+
+Needs Rust, Blender 4.3+, and a Python 3.12 venv with `ultralytics==8.4.220`,
+`opencv-python`, `onnx`, `onnxruntime`, `onnxslim` and `albumentations`. The
+config reads `ARMOR_ASSETS` ([armor_module](https://github.com/jiushipanta/armor_module)),
+`ARMOR_SIM` (sim checkout with `urdf/sentry_v2` and the field meshes),
+`ARMOR_HDRI` (`train_all/` and `val/` `.hdr` maps), `BLENDER`, `ARMOR_PYTHON`
+and `ARMOR_OUT`.
+
+```bash
+cargo test                                    # geometry, keypoint order, glTF, manifest, label check
+cargo run --release -- build                  # $ARMOR_OUT/{meshes/,keypoints.json,manifest.json}
+cargo run --release -- render --split std --limit 8   # smoke: 8 images of one split
+cargo run --release -- render                 # every split: Blender chunks, noise, label check
+cargo run --release -- check $ARMOR_OUT/gate  # reprojection check of any rendered split
+python scripts/overlay.py $ARMOR_OUT/std /tmp/std.jpg --crop
+```
+
+`render` skips complete chunks, so it resumes after an interruption. Each split
+gets `images/` (JPEG), `labels/` (YOLO pose: class, box, 4 × `x y v`) and
+`truth/` (camera-frame sidecars: keypoints, normal, position in metres, x
+right, y down, z forward; class, team, face set). Empty frames have empty
+labels; blank or unlit panels are never labelled.
+
+The label check reprojects each sidecar's keypoints with the stored field of
+view and fails on any visible keypoint more than 0.5 px from its label, any
+label out of TL/TR/BR/BL image order, or any blank-face label.
+
+## Outputs of `build`
+
+- `meshes/<class>.<face_set>.gltf`: one panel per class and face set, in the
+  panel frame (+x toward the right bar, +y up the bars, +z outward; origin at
+  the plate front-surface centre). Parts: `frame` (AM02 CAD or a plate, shared
+  `armor_frame.bin`), `face` (UV-mapped quad, image top-left at UV 0,0),
+  `light_bar_left`/`light_bar_right` (emissive, `KHR_materials_emissive_strength`).
+- `keypoints.json`: keypoints in the panel frame and on each URDF mount, in
+  `TL TR BR BL` order with `flip_idx [1, 0, 3, 2]`, plus the geometry used.
+- `manifest.json`: everything the Blender script reads (classes, meshes,
+  keypoints, mounts, face mix, resolution, profiles, splits).
+
+## Geometry
+
+- Light bars 0.135 m apart (centre to centre), 0.055 m long: the
+  `Realsense_ROI_Depth_Rectifier` `config/armor_geometry.yaml` values the
+  robot's keypoint PnP uses. v8 rendered 0.1258 m / 0.060 m.
+- Bar cross-section 10 × 8 mm, keypoints on the bars' front surface, label box
+  half height 0.048 m and 5 mm margin beyond the bar centres: as v8.
+- The AM02 CAD frame keeps v8's axis remap; its width is scaled by
+  0.135 / 0.1258 so the bars sit where v8 placed them on the CAD.
+- Sentry armor mounts: `sim/urdf/sentry_v2/sentry_v2.urdf` `armor_N` joints
+  (`ARMOR_SIM=... cargo test` compares them).
+
+## New face: drop in PNGs and update the TOML
+
+1. Put one PNG per class in `faces/<set>/` (for the dot-matrix screen,
+   `faces/dot_matrix/blue_1.png` … `red_sentry.png`, as named in
+   `[face_sets.dot_matrix.images]`). Keys may be a class name or a robot
+   (`hero`, `engineer`, `infantry`, `sentry`); the class name wins. The image
+   fills the face quad (`face_width_m` × `face_height_m`).
+2. Set the set's `style`: `printed` faces are lit by the scene; `emissive`
+   faces glow with a per-scene strength drawn from `emission_strength`.
+3. Point `render.face_mix` at it, e.g. `{ dot_matrix = 1.0 }` or a mix.
+4. If the panel changed, update `[geometry]` and
+   `armor_geometry.yaml` together, and drop `[geometry.frame_cad]` or point it
+   at the new CAD.
+5. `cargo test`, render a smoke split, check overlays, then render and train.
+
+Sets whose images are missing are skipped by `build`; naming one in
+`face_mix` is an error.
+
+## Release gate
+
+Models are gated on a held-out synthetic test set, never trained on, because
+the dot-matrix face has no real dataset. The real set is reported for
+information only.
+
+- **Set:** split `gate`, profile `gate` in `config/armor.toml`: 1,500 images
+  (seed 4107), held-out HDRIs (`hdri_v5/val`) and held-out scene mix, `hard`
+  on, and harder than training: target distance 0.6–9.5 m with 60% beyond 4 m,
+  rig yaw jitter ±1.10 rad and pitch ±0.40 rad, motion blur on 50% of frames at
+  1.8× angular rate, exposure offset −0.9 to +0.7 EV, occluder pole 45%, glare
+  light 55%, sensor blur 40%. Do not change these values between faces.
+- **Evaluation:** `scripts/eval_gate.py` at conf 0.25 (and 0.20), each model
+  letterboxed to its own input shape, IoU ≥ 0.5, class-agnostic matching.
+- **Pass:** the candidate has higher box recall than every compared model, with
+  box precision and class accuracy on matched boxes each at least theirs.
+
+Results for v4: [docs/26-mid-season-model-v4.md](../docs/26-mid-season-model-v4.md).

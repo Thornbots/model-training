@@ -90,8 +90,10 @@ class ArmorDomainTransformV9:
         p_bright_overexp: float = 0.18,
         p_vignette: float = 0.10,
         p_speckle: float = 0.10,
+        vstretch_range: tuple[float, float] = (0.48, 0.84),
     ) -> None:
         self.p_vstretch = p_vstretch
+        self.vstretch_range = vstretch_range
         self.p_hstretch = p_hstretch
         self.p_hud = p_hud
         self.p_panel_degrade = float(os.environ.get("PANEL_DEGRADE_P", "0.28")) if p_panel_degrade is None else p_panel_degrade
@@ -125,7 +127,7 @@ class ArmorDomainTransformV9:
 
         # 1a. Anisotropic vertical stretch
         if random.random() < self.p_vstretch and H >= 64:
-            r = random.uniform(0.48, 0.84)
+            r = random.uniform(*self.vstretch_range)
             crop_h = max(32, min(H - 1, int(round(H * r))))
             if len(bboxes):
                 pick = random.randrange(len(bboxes))

@@ -1,0 +1,214 @@
+# armor-gen configuration for 26-mid-season-model-v4 (sticker faces).
+# Relative paths resolve from this file; ${VAR} expands from the environment
+# (see run_26_mid_season_model_v4.sh for the values used on the Mac mini).
+
+[geometry]
+# Light bars: Realsense_ROI_Depth_Rectifier config/armor_geometry.yaml, the
+# numbers the robot's keypoint PnP solves against (v8 rendered 0.1258 / 0.060).
+light_bar_spacing_m = 0.135   # centre to centre
+light_bar_length_m = 0.055
+# Bar cross-section as v8 (render_v8.py attach_panel).
+light_bar_width_m = 0.010
+light_bar_depth_m = 0.008     # keypoints sit on the bars' front surface
+# Plate: the sim URDF armor box (sentry_v2.urdf armor_N, 135 x 125 mm). Used
+# only when frame_cad is absent.
+plate_width_m = 0.135
+plate_height_m = 0.125
+plate_thickness_m = 0.003
+face_width_m = 0.110
+face_height_m = 0.110
+face_offset_m = 0.002         # face in front of the plate surface, as v8
+# Label box (v8): bar centres plus margin across, fixed half height along.
+label_box_half_height_m = 0.048
+label_box_margin_m = 0.005
+
+# AM02 CAD from jiushipanta/armor_module with v8's axis remap; x is scaled
+# from the 0.1258 m bar spacing v8 fitted to it to light_bar_spacing_m.
+[geometry.frame_cad]
+obj = "${ARMOR_ASSETS}/CAD/AM02.obj"
+axes = ["z", "y", "x"]
+offset_mm = [45.0, -66.0, 7.907]
+fit_bar_spacing_m = 0.1258
+
+# 8-class contract (target_selector): 0-3 blue, 4-7 red.
+[[classes]]
+id = 0
+name = "blue_1"
+team = "blue"
+robot = "hero"
+[[classes]]
+id = 1
+name = "blue_2"
+team = "blue"
+robot = "engineer"
+[[classes]]
+id = 2
+name = "blue_3"
+team = "blue"
+robot = "infantry"
+[[classes]]
+id = 3
+name = "blue_sentry"
+team = "blue"
+robot = "sentry"
+[[classes]]
+id = 4
+name = "red_1"
+team = "red"
+robot = "hero"
+[[classes]]
+id = 5
+name = "red_2"
+team = "red"
+robot = "engineer"
+[[classes]]
+id = 6
+name = "red_3"
+team = "red"
+robot = "infantry"
+[[classes]]
+id = 7
+name = "red_sentry"
+team = "red"
+robot = "sentry"
+
+[teams.blue]
+light_bar_rgb = [0.02, 0.22, 1.0]
+[teams.red]
+light_bar_rgb = [1.0, 0.07, 0.01]
+
+# Face images. Keys are a class name (e.g. "red_1") or a robot; class wins.
+[face_sets.sticker]
+dir = "${ARMOR_ASSETS}/image"
+style = "printed"
+[face_sets.sticker.images]
+hero = "1.png"
+engineer = "2.png"
+infantry = "3.png"
+sentry = "Sentry.png"
+
+# Dot-matrix screen: drop the PNGs into faces/dot_matrix/ and set
+# render.face_mix = { dot_matrix = 1.0 }. Sets with missing images are skipped.
+[face_sets.dot_matrix]
+dir = "../faces/dot_matrix"
+style = "emissive"
+emission_strength = [0.6, 2.5]   # placeholder until measured
+[face_sets.dot_matrix.images]
+blue_1 = "blue_1.png"
+blue_2 = "blue_2.png"
+blue_3 = "blue_3.png"
+blue_sentry = "blue_sentry.png"
+red_1 = "red_1.png"
+red_2 = "red_2.png"
+red_3 = "red_3.png"
+red_sentry = "red_sentry.png"
+
+# Armor mounts copied from sim urdf/sentry_v2/sentry_v2.urdf (armor_Nlink).
+[[mounts.sentry_v2]]
+name = "armor_0"
+xyz = [0.204139959, 0.150682952, 0.148603392]
+rpy = [0.0, -0.261799339, 0.635864487]
+[[mounts.sentry_v2]]
+name = "armor_1"
+xyz = [-0.148299431, 0.200910863, 0.25248797]
+rpy = [0.0, -0.261797504, 2.206660314]
+[[mounts.sentry_v2]]
+name = "armor_2"
+xyz = [-0.204139942, -0.150683009, 0.148603318]
+rpy = [0.0, -0.261796504, -2.505724829]
+[[mounts.sentry_v2]]
+name = "armor_3"
+xyz = [0.148299403, -0.200910883, 0.252487973]
+rpy = [0.0, -0.261799535, -0.934934345]
+
+[assets]
+sim = "${ARMOR_SIM}"
+[assets.hdri]
+train = "${ARMOR_HDRI}/train_all"
+heldout = "${ARMOR_HDRI}/val"
+
+[tools]
+blender = "${BLENDER}"
+python = "${ARMOR_PYTHON}"
+
+[render]
+out_dir = "${ARMOR_OUT}"
+width = 960
+height = 540
+samples = 6
+views_per_scene = 4
+device = "METAL"
+chunk_size = 252
+workers = 4
+threads_per_worker = 3
+face_mix = { sticker = 1.0 }
+
+# Profiles: unset knobs keep v8's behaviour (render_v8.py).
+[profiles.std]
+[profiles.bright]
+bright = true
+[profiles.hard]
+hard = true
+[profiles.bright_hard]
+bright = true
+hard = true
+[profiles.neg]
+off_panels = true
+[profiles.val]
+hdri = "heldout"
+heldout = true
+
+# Release gate: held-out HDRIs and scenes, deliberately harder than training.
+# Keep these values fixed so every face is gated on the same test.
+[profiles.gate]
+hdri = "heldout"
+heldout = true
+hard = true
+distance_bands = [[0.10, 0.6, 1.5], [0.40, 1.5, 4.0], [1.0, 4.0, 9.5]]  # v8 hard: 0.24/0.56/1.0 up to 8.8 m
+orbit_distance_max_m = 9.5       # v8 hard 8.6
+rig_yaw_jitter_rad = 1.10        # v8 0.55: steeper panel angles
+rig_pitch_jitter_rad = 0.40      # v8 0.28 (roll 0.18 -> 0.26)
+motion_blur_p = 0.50             # v8 0.22
+motion_blur_scale = 1.8
+exposure_offset = [-0.9, 0.7]    # EV added to v8's per-regime exposure
+occluder_p = 0.45                # v8 hard 0.32
+glare_light_p = 0.55             # v8 hard 0.45
+noise_args = ["--blur-p", "0.40"]  # v8 0.24
+
+# Mirrors v3: 13,500 training-profile images -> 12,000 train + 1,500 test
+# (scene-grouped), 1,500 held-out val, plus the 1,500-image gate.
+[[splits]]
+name = "std"
+profile = "std"
+count = 3000
+seed = 4101
+[[splits]]
+name = "bright"
+profile = "bright"
+count = 3000
+seed = 4102
+[[splits]]
+name = "hard"
+profile = "hard"
+count = 3000
+seed = 4103
+[[splits]]
+name = "bright_hard"
+profile = "bright_hard"
+count = 3000
+seed = 4104
+[[splits]]
+name = "neg"
+profile = "neg"
+count = 1500
+seed = 4105
+[[splits]]
+name = "val"
+profile = "val"
+count = 1500
+seed = 4106
+[[splits]]
+name = "gate"
+profile = "gate"
+count = 1500
+seed = 4107

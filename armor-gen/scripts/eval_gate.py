@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Evaluate an end2end pose ONNX (output0 [1,300,18]) on a rendered split list.
+
+Letterboxes each image (black, centred) to the model's own input shape, square
+or not. Per --conf: box recall/precision (IoU >= 0.5, class-agnostic), class
+accuracy on matched boxes (and by plate width), false alarms on empty images and
+unmatched boxes, keypoint error against the labels and IPPE pass rate (all 4
+keypoint conf >= 0.5 and IPPE reprojection <= 3 px, intrinsics from truth/).
+"""
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+WIDTH_BUCKETS = ((0, 10, '<10px'), (10, 20, '10-20px'), (20, 1e9, '20px+'))
+
+
+def read_labels(path: Path, w: int, h: int):
+    boxes, cids, kpts = [], [], []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            v = list(map(float, line.split()))
+            cid, cx, cy, bw, bh = v[:5]
+            boxes.append([(cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h])
+            cids.append(int(cid))
+            kpts.append(np.array(v[5:17]).reshape(4, 3) * [w, h, 1])
+    return np.clip(np.array(boxes, float).reshape(-1, 4), 0, [w, h, w, h]), cids, kpts
+
+
+def iou(box, boxes):
+    x1, y1 = np.maximum(box[0], boxes[:, 0]), np.maximum(box[1], boxes[:, 1])
+    x2, y2 = np.minimum(box[2], boxes[:, 2]), np.minimum(box[3], boxes[:, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    area = lambda b: (b[..., 2] - b[..., 0]) * (b[..., 3] - b[..., 1])
+    return inter / np.maximum(area(box) + area(boxes) - inter, 1e-9)
+
+
+def infer(sess, bgr, in_h, in_w):
+    """Centred black letterbox to (in_h, in_w); rows mapped back to image pixels."""
+    h, w = bgr.shape[:2]
+    s = min(in_w / w, in_h / h)
+    rw, rh = int(w * s), int(h * s)
+    px, py = (in_w - rw) // 2, (in_h - rh) // 2
+    canvas = np.zeros((in_h, in_w, 3), np.uint8)
+    canvas[py:py + rh, px:px + rw] = cv2.resize(bgr, (rw, rh), interpolation=cv2.INTER_LINEAR)
+    x = np.ascontiguousarray(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).transpose(2, 0, 1)[None], np.float32) / 255
+    (out,) = sess.run(['output0'], {'images': x})
+    rows = out[0].copy()
+    rows[:, [0, 2, 6, 9, 12, 15]] = (rows[:, [0, 2, 6, 9, 12, 15]] - px) / s
+    rows[:, [1, 3, 7, 10, 13, 16]] = (rows[:, [1, 3, 7, 10, 13, 16]] - py) / s
+    rows[:, :4] = np.clip(rows[:, :4], 0, [w, h, w, h])
+    return rows[np.argsort(-rows[:, 4])]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--model', required=True)
+    p.add_argument('--list', required=True, type=Path)
+    p.add_argument('--conf', type=float, nargs='+', default=[0.25])
+    p.add_argument('--keypoints', type=Path, help='armor-gen keypoints.json (default: beside the split)')
+    p.add_argument('--out', type=Path)
+    a = p.parse_args()
+
+    sess = ort.InferenceSession(a.model, providers=['CPUExecutionProvider'])
+    _, _, in_h, in_w = sess.get_inputs()[0].shape
+    imgs = [Path(l.strip()) for l in a.list.read_text().splitlines() if l.strip()]
+    kp_json = a.keypoints or imgs[0].parents[2] / 'keypoints.json'
+    obj = np.array(json.loads(kp_json.read_text())['keypoints_panel_m'], np.float64)
+    obj = obj[:, :3] * [1, -1, 1]  # panel y-up -> image y-down for IPPE
+    obj[:, 2] = 0.0
+    st = {c: dict(labels=0, matched=0, preds=0, fp=0, id_ok=0, empty=0, fp_empty=0, ippe=0, kpt_err=[],
+                  width={b[2]: [0, 0] for b in WIDTH_BUCKETS}) for c in a.conf}
+    for ip in imgs:
+        bgr = cv2.imread(str(ip))
+        h, w = bgr.shape[:2]
+        truth = json.loads((ip.parent.parent / 'truth' / f'{ip.stem}.json').read_text())
+        f = w / (2 * np.tan(np.radians(truth['hfov_degrees']) / 2))
+        K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], np.float64)
+        boxes, cids, kpts = read_labels(ip.parent.parent / 'labels' / f'{ip.stem}.txt', w, h)
+        rows = infer(sess, bgr, in_h, in_w)
+        for c, s in st.items():
+            kept = rows[rows[:, 4] >= c]
+            s['labels'] += len(boxes)
+            s['preds'] += len(kept)
+            if not len(boxes):
+                s['empty'] += 1
+                s['fp_empty'] += bool(len(kept))
+                s['fp'] += len(kept)
+                continue
+            free = np.ones(len(boxes), bool)
+            for r in kept:
+                ov = iou(r[:4], boxes)
+                ov[~free] = -1
+                k = int(np.argmax(ov))
+                if ov[k] < 0.5:
+                    s['fp'] += 1
+                    continue
+                free[k] = False
+                s['matched'] += 1
+                ok = int(r[5]) == cids[k]
+                s['id_ok'] += ok
+                bw = boxes[k, 2] - boxes[k, 0]
+                name = next(n for lo, hi, n in WIDTH_BUCKETS if lo <= bw < hi)
+                s['width'][name][0] += 1
+                s['width'][name][1] += ok
+                pk = r[6:18].reshape(4, 3)
+                vis = kpts[k][:, 2] > 0
+                s['kpt_err'].extend(np.linalg.norm(pk[vis, :2] - kpts[k][vis, :2], axis=1).tolist())
+                if np.all(pk[:, 2] >= 0.5):
+                    okp, rv, tv, _ = cv2.solvePnPGeneric(obj, pk[:, :2].astype(np.float64), K, None, flags=cv2.SOLVEPNP_IPPE)
+                    if okp and rv:
+                        proj, _ = cv2.projectPoints(obj, rv[0], tv[0], K, None)
+                        if np.mean(np.linalg.norm(proj.reshape(-1, 2) - pk[:, :2], axis=1)) <= 3.0:
+                            s['ippe'] += 1
+    report = []
+    for c, s in st.items():
+        e = np.array(s['kpt_err']) if s['kpt_err'] else np.zeros(1)
+        report.append({
+            'conf': c, 'images': len(imgs), 'labels': s['labels'], 'preds': s['preds'], 'matched': s['matched'],
+            'box_recall': s['matched'] / max(1, s['labels']),
+            'box_precision': s['matched'] / max(1, s['preds']),
+            'cls_acc_matched': s['id_ok'] / max(1, s['matched']),
+            'id_acc_by_width': {n: (ok / m if m else None) for n, (m, ok) in s['width'].items()},
+            'plates_by_width': {n: m for n, (m, ok) in s['width'].items()},
+            'false_positives': s['fp'], 'empty_imgs': s['empty'], 'fp_empty_imgs': s['fp_empty'],
+            'ippe_pass_rate': s['ippe'] / max(1, s['matched']),
+            'kpt_err_px_median': float(np.median(e)), 'kpt_err_px_p90': float(np.percentile(e, 90)),
+        })
+    text = json.dumps({'model': a.model, 'list': str(a.list), 'input_hw': [in_h, in_w], 'results': report}, indent=2)
+    if a.out:
+        a.out.write_text(text + '\n')
+    print(text)
+
+
+if __name__ == '__main__':
+    main()
