@@ -2,10 +2,10 @@
 """Reject images whose LED colours drift from the official panel video, measured on the final JPEG.
 
 For every labelled panel at least 12 px wide, the median-direction hue of its lit pixels must be
-195 to 235 degrees (blue) or -22 to 22 (red). Every labelled panel of any size must also show
+195 to 235 degrees (blue) or -28 to 22 (red). Every labelled panel of any size must also show
 its team colour inside its own corners: at least 3 pixels and 5% of its box.
 At most 10% of a blue panel's lit pixels may be green-cyan, which the median misses when only
-the number is green. Verdicts are cached in <root>/farm/colour2.jsonl.
+the number is green. Measurements are cached in <root>/farm/colour2.jsonl.
 Needs NumPy and Pillow. Run as a script to measure whole folders.
 """
 import argparse
@@ -22,7 +22,7 @@ MIN_WIDTH_PX = 12
 MIN_LIT_PX, MIN_LIT_SHARE = 3, 0.05
 VISIBLE = {'blue': (185.0, 260.0), 'red': (-35.0, 35.0)}  # wide: any recognisable team colour
 MAX_GREENISH = 0.10  # share of lit pixels with a hue of 90 to 186 degrees
-LIMITS = {'blue': (195.0, 235.0), 'red': (-22.0, 22.0)}
+LIMITS = {'blue': (195.0, 235.0), 'red': (-28.0, 22.0)}  # real reds turn slightly pink at 5 m
 
 
 def lit_hue(im):
@@ -102,7 +102,7 @@ def verdicts(root: Path, items):
     if cache.exists():
         for line in cache.read_text().splitlines():
             r = json.loads(line)
-            known[r['split'], r['index']] = r['drop']
+            known[r['split'], r['index']] = reasons(r['hues'], r['invisible'], r['green'])
     new = [i for i in items if i not in known]
     paths = [next(p for p in (root / d / s / 'images' / f'{i:06d}.jpg' for d in ('data', 'held')) if p.exists()) for s, i in new]
     with ProcessPoolExecutor(min(6, os.cpu_count() or 1)) as ex, open(cache, 'a') as f:

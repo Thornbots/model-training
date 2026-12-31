@@ -232,6 +232,18 @@ confusable = true
 led_strength = [40.0, 320.0]
 exposure_offset = [0.0, 0.9]
 
+# What the sentry sees in a match, 2 to 4 difficulties per image. Separate held-out val and gate.
+[profiles.x_match_hard]
+bright = true
+match_hard = true
+led_strength = [30.0, 260.0]
+[profiles.match_hard_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+match_hard = true
+led_strength = [30.0, 260.0]
+
 # Release gate: held-out HDRIs and scenes, deliberately harder than training.
 # Keep these values fixed so every face is gated on the same test.
 [profiles.gate]
@@ -308,3 +320,18 @@ name = "x_confuse"
 profile = "x_confuse"
 count = 14400
 seed = 4204
+[[splits]]
+name = "x_match_hard"
+profile = "x_match_hard"
+count = 40000
+seed = 4205
+[[splits]]
+name = "val_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 4206
+[[splits]]
+name = "gate_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 4207

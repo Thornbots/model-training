@@ -20,9 +20,10 @@ import threading
 import time
 from collections import defaultdict
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
-from armor_sets import BASE_TRAIN as TRAIN, trainable
+from armor_sets import BASE_TRAIN as TRAIN, role, trainable
 
 HERE = Path(__file__).resolve().parent
 
@@ -49,8 +50,31 @@ def chunk_order(splits, size, first_train, first_val, first_gate):
     k = min(len(left), len(more))
     mixed = interleave([more, left[:k]])
     evals = interleave([per['val'][v:], per['gate'][g:]])
+    tests = per.get('val_hard', []) + per.get('gate_hard', [])
     cut = min(len(mixed), 10000 // size - len(evals))
-    return head + interleave([mixed[:cut], evals]) + mixed[cut:] + left[k:]
+    return head + interleave([mixed[:cut], evals]) + mixed[cut:] + left[k:] + tests
+
+
+def weave_hard(pending, share):
+    """Put the match-hard test sets early and make x_match_hard `share` of the coming training chunks."""
+    hard = [c for c in pending if c[0] == 'x_match_hard']
+    tests = [c for c in pending if c[0] in ('val_hard', 'gate_hard')]
+    tests = [c for pair in zip_longest(*([c for c in tests if c[0] == n] for n in ('val_hard', 'gate_hard'))) for c in pair if c]
+    rest = [c for c in pending if c not in set(hard) | set(tests)]
+    out, credit = [], 0.0
+    for c in rest:
+        out.append(c)
+        if role(c[0], c[1]) in ('train', 'test'):
+            credit += share / (1 - share)
+        if tests:
+            out.append(tests.pop(0))
+        while credit >= 1 and hard:
+            out.append(hard.pop(0))
+            credit -= 1
+    return out + tests + hard
+
+
+MAX_FAILURES, PAUSE_S = 4, 300  # failures in a row before a machine rests, and for how long
 
 
 class Farm:
@@ -70,9 +94,10 @@ class Farm:
                 self.done[r['split'], r['start']] = r
         manifest = json.loads((self.root / 'build/manifest.json').read_text())
         self.all = chunk_order(manifest['splits'], a.chunk, a.first_train, a.first_val, a.first_gate)
-        self.pending = [c for c in self.all if c[:2] not in self.done]
+        self.pending = weave_hard([c for c in self.all if c[:2] not in self.done], a.hard_share)
         self.running = {}  # chunk -> [(host, start time)]
-        self.fail = defaultdict(int)
+        self.fail = defaultdict(int)  # failures in a row
+        self.resume = {}  # machine -> when it may work again
         self.threads = defaultdict(list)
         self.started, self.t0 = now(), time.time()
 
@@ -85,6 +110,15 @@ class Farm:
     def sh(self, h, cmd, **kw):
         argv = ['bash', '-c', cmd] if h['ssh'] is None else ['ssh', '-o', 'ServerAliveInterval=20', '-o', 'BatchMode=yes', h['ssh'], cmd]
         return subprocess.run(argv, check=True, capture_output=True, text=True, **kw)
+
+    def failed(self, name):
+        self.fail[name] += 1
+        if self.fail[name] >= MAX_FAILURES:
+            self.resume[name], self.fail[name] = time.time() + PAUSE_S, 0
+            self.log('PAUSED', name, f'{MAX_FAILURES} failures in a row, trying again in {PAUSE_S} s')
+
+    def resting(self, name):
+        return time.time() < self.resume.get(name, 0)
 
     def take(self, name):
         with self.lock:
@@ -144,7 +178,7 @@ class Farm:
     def worker(self, name, k):
         while True:
             h = self.hosts().get(name, {})
-            if not h.get('enabled') or k >= h['workers'] or self.fail[name] >= 4 or self.complete():
+            if not h.get('enabled') or k >= h['workers'] or self.resting(name) or self.complete():
                 return
             c = self.take(name)
             if c is None:
@@ -158,14 +192,15 @@ class Farm:
                     args += [f'--{key}', str(h[key])]
                 if shutil.disk_usage(self.root).free < 11e9:
                     self.log('STOP: under 11 GB free here')
-                    self.fail[name] = 99
+                    self.resume[name] = float('inf')
                 self.sh(h, ' '.join(map(shlex.quote, args)), timeout=6000)
                 self.merge(name, h, c, time.time() - t0)
                 self.sh(h, shlex.join(['rm', '-rf', f"{h['work']}/chunks/{c[0]}_{c[1]:06d}"]))
+                self.fail[name] = 0
                 self.log(name, c[0], c[1], f'{time.time() - t0:.0f}s', f'{self.images()}/{self.a.target}')
             except Exception as e:
-                self.fail[name] += 1
                 self.log('FAILED', name, c, str(getattr(e, 'stderr', '') or e)[-500:])
+                self.failed(name)
                 with self.lock:
                     if c[:2] not in self.done and c not in self.pending:
                         self.pending.insert(0, c)
@@ -196,7 +231,7 @@ class Farm:
             share = max(0, total - self.images()) * recent[n] / rate if rate else 0
             s = dict(machine=n, role='render', stage='render', done=mine, total=round(mine + share), unit='images', run='armor-v5',
                      started=self.started, updated=now(), note=f'all machines {self.images()}/{total}, {recent[n]:.2f} img/s here'
-                     + ('; stopped after failures' if self.fail[n] >= 4 else ''))
+                     + ('; resting after failures' if self.resting(n) else ''))
             text = shlex.quote(json.dumps(s))
             try:
                 self.sh(h, f"cd {h.get('status_dir', h['work'])} && echo {text} > .status.tmp && mv .status.tmp status.json", timeout=20)
@@ -209,7 +244,7 @@ class Farm:
             for name, h in self.hosts().items():
                 self.threads[name] = [t for t in self.threads[name] if t.is_alive()]
                 live = {t.name for t in self.threads[name]}
-                for k in range(h['workers'] if h.get('enabled') and self.fail[name] < 4 else 0):
+                for k in range(h['workers'] if h.get('enabled') and not self.resting(name) else 0):
                     if f'{name}-{k}' not in live:
                         t = threading.Thread(target=self.worker, args=(name, k), name=f'{name}-{k}', daemon=True)
                         self.threads[name].append(t)
@@ -244,6 +279,7 @@ def main():
     p.add_argument('--first-train', type=int, default=3000)
     p.add_argument('--first-val', type=int, default=900)
     p.add_argument('--first-gate', type=int, default=200)
+    p.add_argument('--hard-share', type=float, default=0.4, help='share of x_match_hard among new training images')
     p.add_argument('--ingest', help='merge one uploaded chunk and exit')
     p.add_argument('--seconds', type=float, default=1.0, help='with --ingest: its render time')
     a = p.parse_args()

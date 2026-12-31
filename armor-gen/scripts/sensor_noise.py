@@ -5,6 +5,7 @@ vignette, gain-64 read/shot noise with coarse chroma grain, then JPEG at q 52-92
 Geometry is unchanged, so labels stay valid. Deterministic per image index.
 """
 import argparse
+import json
 import os
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -29,6 +30,10 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
         raise FileNotFoundError(path)
     image = image.astype(np.float32)
     h, w = image.shape[:2]
+    extra = {}  # set by the match-hard profile: noise gain, contrast and haze
+    sidecar = path.parent.parent / 'truth' / f'{path.stem}.json'
+    if sidecar.exists():
+        extra = json.loads(sidecar.read_text()).get('match_hard', {}).get('sensor') or {}
     cy, cx = h / 2.0, w / 2.0
     yg, xg = np.ogrid[:h, :w]
     vignette = np.clip((((xg - cx) / cx) ** 2 + ((yg - cy) / cy) ** 2) / 2.0, 0.0, 1.0).astype(np.float32)
@@ -55,8 +60,10 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
     if rng.random() < 0.45:
         image = image * (1.0 - float(rng.uniform(0.10, 0.30)) * vignette)[:, :, None]
 
+    if extra:
+        image = image * extra['contrast'] + extra['lift']
     if rng.random() < 0.85:
-        read_sig = float(rng.uniform(1.4, 4.2))
+        read_sig = float(rng.uniform(1.4, 4.2)) * extra.get('noise', 1.0)
         shot = float(rng.uniform(0.03, 0.09))
         sigma = np.sqrt(read_sig ** 2 + shot * np.clip(image, 0.0, 255.0))
         image = image + rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma

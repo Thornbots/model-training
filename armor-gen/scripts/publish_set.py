@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish an immutable training set from the merged chunks to the training machines.
 
-Writes data/sets/set<n>/{train,val}.txt and data.yaml, checks for duplicate images,
+Writes data/sets/set<n>/{train,val,val-hard}.txt and data.yaml (val-hard only once complete, then fixed), checks for duplicate images,
 confirms every file arrived, then writes data/READY-<n>.json there and here.
 Images come from every --part, a farm root inside --root whose data is data/<part>/ (the first
 look has no prefix). A later part replaces an earlier part's image of the same view.
@@ -20,6 +20,7 @@ from pathlib import Path
 from armor_sets import NAMES, role
 from colour_check import verdicts
 
+VAL_HARD = 800  # rendered images of the complete val-hard split
 MIN_SHARE = 0.09  # of the labelled panels, for each class in train and in val
 
 
@@ -55,8 +56,8 @@ def main() -> None:
     if (data / f'READY-{a.n}.json').exists():
         raise SystemExit(f'set {a.n} is already published')
     hosts = json.loads(a.hosts.read_text())
-    items = {'train': [], 'val': []}
-    held = {'test': [], 'gate': []}
+    items = {'train': [], 'val': [], 'val_hard': []}
+    held = {'test': [], 'gate': [], 'gate_hard': []}
     source = {}
     for part in a.parts:
         for line in (a.root / part / 'farm/done.jsonl').read_text().splitlines():
@@ -65,6 +66,8 @@ def main() -> None:
                 source.update({(r['split'], i): part for i in range(r['start'], r['end'])})
     for (s, i), part in source.items():
         (items if role(s, i) in items else held)[role(s, i)].append((f'{part}/{s}' if part else s, i))
+    if len(items['val_hard']) < VAL_HARD:
+        items['val_hard'] = []  # never publish a part: its first version stays fixed
     listed = [t for v in (*items.values(), *held.values()) for t in v]
     drop = verdicts(a.root, listed)
     dropped = Counter(f'{role(*t)}: {why}' for t in listed for why in drop[t])
@@ -77,14 +80,20 @@ def main() -> None:
     held_back, left_out = {}, {}
     for k, v in items.items():
         pinned = set()
-        for old in data.glob(f'sets/set*/{k}.txt'):
+        name = k.replace('_', '-')
+        for old in data.glob(f'sets/set*/{name}.txt'):
             if (data / f"READY-{old.parent.name.removeprefix('set')}.json").exists():
                 pinned |= {(str(Path(x).relative_to(data).parent.parent), int(Path(x).stem)) for x in old.read_text().split()}
         left_out[k] = len(pinned - set(v))  # replaced by a new look or failing a newer rule
+        if k == 'val_hard':
+            if pinned:
+                items[k] = sorted(pinned)
+            held_back[k] = 0
+            continue
         out = balance(v, classes, pinned)
         items[k] = [t for t in v if t not in out]
         held_back[k] = len(out)
-    every = sorted(items['train'] + items['val'])
+    every = sorted(t for v in items.values() for t in v)
     assert len(set(every)) == len(every), 'chunk listed twice'
     with ThreadPoolExecutor(8) as ex:
         sums = list(ex.map(lambda t: hashlib.sha256((data / t[0] / 'images' / f'{t[1]:06d}.jpg').read_bytes()).digest(), every))
@@ -99,7 +108,7 @@ def main() -> None:
             unlit[k] += len(json.loads((data / s / 'truth' / f'{i:06d}.json').read_text())['unlabelled'])
             plates[k].update(NAMES[int(r.split()[0])] for r in rows if r.strip())
     for k, c in plates.items():
-        for n in NAMES:
+        for n in NAMES if k != 'val_hard' else ():
             assert c[n] >= MIN_SHARE * sum(c.values()), f'{k}: {n} is only {c[n]} of {sum(c.values())} panels'
     files = '\n'.join(f'{s}/{d}/{i:06d}.{e}' for s, i in every for d, e in (('images', 'jpg'), ('labels', 'txt'), ('truth', 'json')))
     ready = dict(set=a.n, images={k: len(v) for k, v in items.items()},
@@ -109,7 +118,9 @@ def main() -> None:
     def write(base: str, dest: Path):
         dest.mkdir(parents=True, exist_ok=True)
         for k, v in (items | held).items():
-            (dest / f'{k}.txt').write_text(''.join(f'{base}/{s}/images/{i:06d}.jpg\n' for s, i in sorted(v)))
+            if not v and k.endswith('_hard'):
+                continue
+            (dest / f"{k.replace('_', '-')}.txt").write_text(''.join(f'{base}/{s}/images/{i:06d}.jpg\n' for s, i in sorted(v)))
         d = f'{base}/sets/set{a.n}'
         (dest / 'data.yaml').write_text(f'path: {d}\ntrain: {d}/train.txt\nval: {d}/val.txt\nkpt_shape: [4, 3]\nflip_idx: [1, 0, 3, 2]\nnames:\n'
                                         + ''.join(f'  {i}: {n}\n' for i, n in enumerate(NAMES)))

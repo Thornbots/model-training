@@ -74,6 +74,7 @@ RIG_SHARE = PROFILE.get('rig_share') or 0.0
 CONFUSABLE = PROFILE.get('confusable', False)
 LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
+MATCH = PROFILE.get('match_hard', False)
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
 PITCH_J = RIG_PITCH if RIG_PITCH is not None else 0.28
 ROLL_J = 0.18 * PITCH_J / 0.28
@@ -350,7 +351,7 @@ LED_COLOURS = (
     ((1.0, 0.010, 0.004), (1.0, 0.018, 0.005), (1.0, 0.028, 0.008), (1.0, 0.040, 0.012), (1.0, 0.026, 0.022)),
 )
 # Share of AgX scenes; the rest clip per channel ("Standard"), as real cameras do on LEDs.
-AGX_P = 0.25 if LED else 0.78
+AGX_P = (0.12 if MATCH else 0.25) if LED else 0.78
 
 
 class LedSlot:
@@ -972,6 +973,383 @@ def set_camera(loc, euler, blur):
     bpy.context.view_layer.update()
 
 
+# --- Match-hard profile -----------------------------------------------------
+# Each image combines 2 to 4 of MATCH_VIEW and MATCH_SCENE. Everything draws from its own
+# random streams, so the other profiles render exactly as before.
+MATCH_VIEW = {'range': 1.5, 'steep': 1.7, 'blur': 1.0, 'cover': 1.1, 'light': 1.0}  # effect: weight
+MATCH_SCENE = ('indicator', 'crowd')
+MATCH_NUMBERS = ((0, 0.27), (1, 0.15), (2, 0.28), (3, 0.30))  # class % 4: 1, 4, 3, 7
+MATCH_PARTNER = {0: (3, 3, 2, 1), 1: (0, 2), 2: (3, 3, 1, 0), 3: (0, 2)}  # numbers the first v5 model confused it with
+EXPOSURE_S = 0.003
+MATCH_FRONT_PX = 10.0
+MATCH_MIN_COS = math.cos(math.radians(77))
+MATCH_SHUTTER = 0.5  # of a frame; keyframes are scaled so the shutter sees EXPOSURE_S of motion
+MATCH_BLUR_SAMPLES = 32  # fewer show separate ghosts instead of stripes
+match = dict(robots=[], effects=set(), undo=[], decoys=False)
+if MATCH:
+    indicator_mat = material('light-indicator', (1.0, 0.80, 0.42), emission=20.0, roughness=0.3)
+    backlight_mat = material('backlight', (1.0, 0.97, 0.92), emission=20.0)
+    # Flat, unlit colours of everyday things that the first v5 models took for panels.
+    decoy_mats = [material(f'decoy-{i}', c, roughness=0.8, specular=0.2) for i, c in enumerate((
+        (0.55, 0.02, 0.02), (0.75, 0.06, 0.04), (0.02, 0.07, 0.50), (0.03, 0.20, 0.70), (0.02, 0.45, 0.60)))]
+
+
+def set_emission(mat, value):
+    mat.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = value
+
+
+def match_robot(rng, loc, yaw, cls, lit, indicator):
+    """One robot with a panel on each side; returns its record for the view code."""
+    color, identity = divmod(cls, 4)
+    kind = rng.choice(('aluminum', 'boxy', 'sentry'))
+    if kind == 'sentry':
+        robot = build_sentry_robot(loc, yaw, 0.0, color, rng, lit=lit)
+        mounts = SENTRY_MOUNTS
+    else:
+        robot, length, width, z = (build_aluminum_robot if kind == 'aluminum' else build_boxy_robot)(loc, yaw, 0.0, color, rng, lit=lit)
+        tilt = rng.uniform(-0.28, -0.08)
+        x, y = length * 0.5 + 0.057, width * 0.5 + 0.057
+        mounts = [((x, 0, z), (0, tilt, 0)), ((-x, 0, z), (0, tilt, math.pi)), ((0, y, z), (0, tilt, math.pi / 2)), ((0, -y, z), (0, tilt, -math.pi / 2))]
+        for m_loc, _ in mounts:
+            cube('armor-arm', (m_loc[0] * 0.85, m_loc[1] * 0.85, z - 0.01), (0.07, 0.055, 0.035), chassis_mats[0], robot)
+    fmat = rng.choice(frame_mats)
+    panels = []
+    for m_loc, m_rot in mounts:
+        panel, fs = attach_panel(robot, m_loc, m_rot, cls, color, identity, False, False, False, unlit_bar_mat, fmat, lit=lit)
+        panels.append((robot, cls, color, identity, fs, lit, panel))
+        if lit and indicator:
+            # The yellow-white bar just above every panel of the demo robots. Never labelled.
+            cube('indicator-bar', (0, 0.0625 + indicator[1], 0.002), (indicator[0], indicator[2], 0.010), indicator_mat, panel)
+    if lit and rng.random() < 0.6:
+        bmat = rng.choice(bar_mats[color])
+        for _ in range(rng.randint(1, 3)):  # team-colour strips on the body: single lines, never an outline
+            side = rng.choice((-1, 1))
+            cube('team-strip', (rng.uniform(-0.12, 0.12), side * rng.uniform(0.17, 0.24), rng.uniform(0.27, 0.36)), (rng.uniform(0.06, 0.20), 0.012, 0.012), bmat, robot)
+    return dict(robot=robot, panels=panels, lit=lit, color=color, loc=Vector(loc), yaw=yaw)
+
+
+def add_decoys(rng, centre, places):
+    """Unlabelled boxes, cloths and dark cases with a coloured label. Never a square outline."""
+    for _ in range(rng.randint(2, 5)):
+        for _ in range(20):
+            angle, radius = rng.uniform(-math.pi, math.pi), rng.uniform(0.8, 3.0)
+            loc = centre + Vector((math.cos(angle) * radius, math.sin(angle) * radius, 0.0))
+            if all((loc - q).length > 0.7 for q in places):
+                break
+        else:
+            continue
+        places.append(loc)
+        mat, yaw = rng.choice(decoy_mats), rng.uniform(-math.pi, math.pi)
+        kind = rng.choice(('case', 'case', 'cloth', 'box'))
+        stand = rng.uniform(0.25, 0.7) if kind != 'case' and rng.random() < 0.6 else 0.0
+        if stand:  # on a shelf-high table
+            cube('decoy-stand', (loc.x, loc.y, stand / 2), (0.40, 0.55, stand), rng.choice((prop_mats['wood_desk'], prop_mats['metal_rack'])), rotation=(0, 0, yaw))
+        if kind == 'case':
+            size = (rng.uniform(0.25, 0.5), rng.uniform(0.35, 0.7), rng.uniform(0.25, 0.6))
+            case = cube('decoy-case', (loc.x, loc.y, size[2] / 2), size, chassis_mats[0], rotation=(0, 0, yaw))
+            for side in (-1, 1):
+                for axis in (0, 1):
+                    d = rng.uniform(0.06, 0.15)
+                    across, up = rng.uniform(-0.3, 0.3) * size[1 - axis], rng.uniform(-0.2, 0.2) * size[2]
+                    at = (side * (size[0] / 2 + 0.002), across, up) if axis == 0 else (across, side * (size[1] / 2 + 0.002), up)
+                    if rng.random() < 0.6:
+                        cylinder('decoy-disc', at, d / 2, 0.003, mat, case, rotation=(0, math.pi / 2, 0) if axis == 0 else (math.pi / 2, 0, 0))
+                    else:
+                        cube('decoy-label', at, (0.003, d, d * rng.uniform(0.3, 0.9)) if axis == 0 else (d, 0.003, d * rng.uniform(0.3, 0.9)), mat, case)
+        elif kind == 'cloth':  # draped over an edge
+            w, drop = rng.uniform(0.15, 0.4), rng.uniform(0.10, 0.25)
+            hang = empty('decoy-cloth', location=(loc.x, loc.y, max(stand, drop + 0.02)), rotation=(0, 0, yaw))
+            cube('cloth-top', (0.02, 0, 0.006), (0.42, w, 0.010), mat, hang, rotation=(0, rng.uniform(-0.04, 0.04), rng.uniform(-0.1, 0.1)))
+            for side in (-1, 1):
+                cube('cloth-side', (side * 0.215, 0, -drop / 2), (0.010, w * rng.uniform(0.85, 1.0), drop), mat, hang, rotation=(rng.uniform(-0.12, 0.12), side * 0.08, 0))
+        else:
+            h = rng.uniform(0.10, 0.28)
+            cube('decoy-box', (loc.x, loc.y, stand + h / 2), (rng.uniform(0.1, 0.3), rng.uniform(0.12, 0.35), h), mat, rotation=(0, 0, yaw))
+
+
+def match_scene(rng, pending):
+    """Robots and field walls around the scene centre; returns the first panel's position."""
+    match.update(robots=[], effects={e for e in MATCH_SCENE if rng.random() < 0.5})
+    indicator = None
+    if 'indicator' in match['effects']:
+        indicator = (rng.uniform(0.095, 0.135), rng.uniform(0.012, 0.022), rng.uniform(0.009, 0.016))
+        set_emission(indicator_mat, math.exp(rng.uniform(math.log(3), math.log(20))))
+    crowd = 'crowd' in match['effects']
+    lits = [True] * (rng.randint(2, 3) if crowd else rng.choice((1, 2, 2))) + [False] * (rng.randint(1, 2) if crowd else rng.choice((0, 0, 1)))
+    number = rng.choices([n for n, _ in MATCH_NUMBERS], [w for _, w in MATCH_NUMBERS])[0]
+    color = rng.randrange(2)
+    centre = Vector((rng.uniform(-0.5, 0.5), rng.uniform(0.0, 2.0), 0.0))
+    places = []
+    for i, lit in enumerate(lits):
+        for _ in range(40):
+            angle, radius = rng.uniform(-math.pi, math.pi), (rng.uniform(0.7, 1.7) if i else 0.0)
+            loc = centre + Vector((math.cos(angle) * radius, math.sin(angle) * radius, 0.0))
+            if all((loc - q).length > 0.68 for q in places):
+                break
+        else:
+            continue
+        places.append(loc)
+        if i:
+            partner = rng.choice(MATCH_PARTNER[number])
+            cls = partner + 4 * (color ^ (rng.random() < 0.65))
+        else:
+            cls = number + 4 * color
+        match['robots'].append(match_robot(rng, loc, rng.uniform(-math.pi, math.pi), cls, lit, indicator))
+        pending.extend(match['robots'][-1]['panels'])
+    match['decoys'] = rng.random() < 0.15
+    if match['decoys']:
+        add_decoys(rng, centre, places)
+    for _ in range(rng.choice((0, 1, 1, 2))):  # low field walls and posts beside the robots
+        angle, radius = rng.uniform(-math.pi, math.pi), rng.uniform(1.0, 2.4)
+        loc = centre + Vector((math.cos(angle) * radius, math.sin(angle) * radius, 0.0))
+        if all((loc - q).length > 0.75 for q in places):
+            size = (rng.uniform(0.4, 1.0), 0.10, rng.uniform(0.18, 0.40)) if rng.random() < 0.6 else (0.06, 0.06, rng.uniform(0.5, 1.2))
+            cube('field-wall', (loc.x, loc.y, size[2] / 2), size, rng.choice(wall_mats + chassis_mats), rotation=(0, 0, rng.uniform(-1.6, 1.6)))
+    bpy.context.view_layer.update()
+    return pending[0][6].matrix_world.translation.copy()
+
+
+def covered_share(panel, depsgraph):
+    """Share of the panel's window hidden from the camera by anything else."""
+    hidden = n = 0
+    for i in range(9):
+        for j in range(7):
+            p = panel.matrix_world @ Vector((-0.052 + 0.013 * i, -0.039 + 0.013 * j, 0.001))
+            ray = p - cam.location
+            hit, _, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length - 0.002)
+            hidden += bool(hit and not belongs_to(obj, panel))
+            n += 1
+    return hidden / n
+
+
+def depsgraph_now():
+    bpy.context.view_layer.update()
+    return bpy.context.evaluated_depsgraph_get()
+
+
+def panel_width_px(panel, img_w, img_h):
+    xs = [project(panel.matrix_world @ k, img_w, img_h)[0] for k in BOX_LOCAL]
+    return max(xs) - min(xs)
+
+
+def labelled(panel, truth):
+    middle = camera_point(panel.matrix_world.translation)
+    return any(max(abs(c - d) for c, d in zip(q['position'], middle)) < 0.01 for q in truth)
+
+
+def match_reset():
+    """Undo everything one view changed."""
+    while match['undo']:
+        match['undo'].pop()()
+    for rb in match['robots']:
+        rb['robot'].animation_data_clear()
+        rb['robot'].location, rb['robot'].rotation_euler = rb['loc'], (0, 0, rb['yaw'])
+
+
+def view_object(obj):
+    match['undo'].append(lambda: bpy.data.objects.remove(obj, do_unlink=True))
+    return obj
+
+
+def add_cover(rng, target, owner):
+    """Hide 20 to 50% of the target behind a post, field wall, wheel or another robot."""
+    pos = target.matrix_world.translation.copy()
+    to_cam = cam.location - pos
+    dist = to_cam.length
+    flat = Vector((to_cam.x, to_cam.y, 0.0)).normalized()
+    right = Vector((-flat.y, flat.x, 0.0))
+    normal = target.matrix_world.to_3x3() @ Vector((0, 0, 1))
+    half = 0.055 * max(0.25, abs(normal.normalized().dot(flat)))
+    others = [r for r in match['robots'] if r is not owner]
+    others.sort(key=lambda r: (not r['lit'], r['color'] == owner['color'], rng.random()))
+    robot_tries = 24 if others and rng.random() < 0.6 else 0
+    for i in range(robot_tries + 12):
+        kind = 'robot' if i < robot_tries else rng.choice(('post', 'wall', 'low wall', 'wheel'))
+        side, share = rng.choice((-1, 1)), rng.uniform(0.22, 0.48)
+        gap = rng.uniform(0.55, 1.3) if kind == 'robot' else rng.uniform(0.12, 0.9)
+        if gap > dist - 0.6:
+            continue
+        at = pos + to_cam * (gap / dist)
+        edge = side * half * (1 - 2 * share) * (1 - gap / dist)
+        yaw = math.atan2(flat.y, flat.x)
+        mark = len(match['undo'])
+        if kind == 'robot':
+            rb = others[0] if rng.random() < 0.7 else rng.choice(others)
+            loc = at + right * side * rng.uniform(0.12, 0.42)
+            loc.z = 0.0
+            if any((loc - q['loc']).length < 0.5 for q in match['robots'] if q is not rb):
+                continue
+            old = rb['robot'].location.copy()
+            rb['robot'].location = loc
+            match['undo'].append(lambda rb=rb, old=old: setattr(rb['robot'], 'location', old))
+        elif kind == 'post':
+            w = 2 * half * share * rng.uniform(1.0, 1.5)
+            c = at + right * rng.uniform(-half, half)
+            view_object(cube('cover-post', (c.x, c.y, 0.5), (w, w, 1.0), rng.choice(chassis_mats + [prop_mats['metal_rack']]), rotation=(0, 0, yaw)))
+        elif kind == 'wall':
+            w = rng.uniform(0.3, 0.9)
+            c = at + right * (edge + side * w / 2)
+            h = rng.uniform(0.45, 0.8)
+            view_object(cube('cover-wall', (c.x, c.y, h / 2), (0.06, w, h), rng.choice(wall_mats + chassis_mats), rotation=(0, 0, yaw)))
+        elif kind == 'low wall':
+            h = at.z - 0.042 * (1 - 2 * share)
+            if h < 0.05:
+                continue
+            view_object(cube('cover-low-wall', (at.x, at.y, h / 2), (0.08, rng.uniform(0.5, 1.4), h), rng.choice(wall_mats + chassis_mats), rotation=(0, 0, yaw)))
+        else:
+            rad = rng.uniform(0.09, 0.15)
+            c = at + right * (edge + side * rad)
+            view_object(cylinder('cover-wheel', (c.x, c.y, rad), rad, 0.05, chassis_mats[0], rotation=(0, math.pi / 2, yaw)))
+        if 0.18 <= covered_share(target, depsgraph_now()) <= 0.52:
+            return kind
+        while len(match['undo']) > mark:
+            match['undo'].pop()()
+    return None
+
+
+def light_effect(rng, target, slot, dots):
+    """One hard lighting case; returns its name and any sensor settings."""
+    kind = rng.choice(('backlight', 'glare', 'grey window', 'overexposed', 'dim', 'noisy'))
+    pos = target.matrix_world.translation.copy()
+    ray = pos - cam.location
+    flat = Vector((ray.x, ray.y, 0.0)).normalized()
+    bs = slot.mat.node_tree.nodes.get('Principled BSDF')
+    old = {k: tuple(bs.inputs[k].default_value) if k == 'Base Color' else bs.inputs[k].default_value for k in ('Base Color', 'Roughness', 'Specular IOR Level')}
+
+    def restore():
+        for k, v in old.items():
+            bs.inputs[k].default_value = v
+    match['undo'].append(restore)
+    if kind == 'backlight':
+        set_emission(backlight_mat, rng.uniform(3, 12))
+        c = pos + flat * rng.uniform(0.9, 2.5) + Vector((-flat.y, flat.x, 0)) * rng.uniform(-0.6, 0.6)
+        view_object(cube('backlight', (c.x, c.y, rng.uniform(0.5, 1.2)), (0.03, rng.uniform(0.8, 2.0), rng.uniform(0.4, 0.9)), backlight_mat, rotation=(0, 0, math.atan2(flat.y, flat.x))))
+    elif kind in ('glare', 'grey window'):
+        grey = rng.uniform(0.08, 0.22)
+        bs.inputs['Base Color'].default_value = (grey, grey, grey * 1.05, 1)
+        bs.inputs['Roughness'].default_value = rng.uniform(0.06, 0.16) if kind == 'glare' else rng.uniform(0.25, 0.5)
+        bs.inputs['Specular IOR Level'].default_value = rng.uniform(0.5, 0.9)
+        if kind == 'glare':  # a lamp where the window mirrors it into the camera
+            normal = (target.matrix_world.to_3x3() @ Vector((0, 0, 1))).normalized()
+            d = ray.normalized()
+            mirror = d - 2 * d.dot(normal) * normal
+            spot = pos + target.matrix_world.to_3x3() @ Vector((rng.uniform(-0.05, 0.05), rng.uniform(-0.04, 0.04), 0))
+            loc = spot + mirror * rng.uniform(1.2, 2.5)  # off centre, so the patch hides only part of the number
+            loc.z = max(0.15, loc.z)
+            bpy.ops.object.light_add(type='AREA', location=loc, rotation=(pos - loc).to_track_quat('-Z', 'Y').to_euler())
+            lamp = view_object(bpy.context.object)
+            lamp.data.energy, lamp.data.size = rng.uniform(0.1, 0.8), rng.uniform(0.05, 0.12)
+    elif kind == 'overexposed':
+        s.view_settings.exposure += rng.uniform(0.4, 1.1)
+    elif kind == 'dim':
+        peak = rng.uniform(0.35, 0.9) / 2.0 ** s.view_settings.exposure / 0.3  # an LED line fills about 0.3 of its pixels
+        amp = dots['amp'].copy()
+        match['undo'].append(lambda: dots.update(amp=amp))
+        dots['amp'] = amp * min(1.0, peak / float(np.median(amp)))
+    sensor = {}
+    if kind in ('dim', 'noisy') or rng.random() < 0.25:
+        sensor = dict(noise=round(rng.uniform(1.4, 2.4), 2), contrast=round(rng.uniform(0.70, 0.92), 2), lift=round(rng.uniform(3, 14), 1))
+    return kind, sensor
+
+
+def match_motion(rng, dist, width_px, focal):
+    """Head turn, driving and spin seen in one exposure, capped so the panel stays readable."""
+    worse = rng.random() < 0.1
+    top = dict(head=math.radians(360 if worse else 200), drive=6.0 if worse else 4.0, spin=2 * math.pi * (3.0 if worse else 2.0))
+    causes = rng.sample(('head', 'head', 'drive', 'spin'), rng.randint(1, 2))
+    rate = {c: rng.uniform(0.35, 1.0) * top[c] * EXPOSURE_S * rng.choice((-1, 1)) for c in causes}
+    pixels = sum(abs(v) * (focal if c == 'head' else focal / dist if c == 'drive' else focal * 0.27 / dist) for c, v in rate.items())
+    limit = (0.8 if worse else 0.5) * width_px
+    scale = min(1.0, limit / pixels)
+    return {c: v * scale / MATCH_SHUTTER for c, v in rate.items()}, rng.uniform(-math.pi, math.pi), pixels * scale
+
+
+def match_view(rng, pending, img_w, img_h, room):
+    """Pose the camera and add this view's effects. Returns labels, truth, hfov and a note."""
+    cam.animation_data_clear()
+    base_exposure = s.view_settings.exposure
+    k = max(rng.choices((2, 3, 4), (3, 4, 3))[0], len(match['effects']))
+    chosen = set(match['effects']) | set(sorted(MATCH_VIEW, key=lambda e: rng.random() ** (1 / MATCH_VIEW[e]))[len(MATCH_VIEW) - (k - len(match['effects'])):])
+    if {'range', 'steep', 'blur'} <= chosen:  # all three together leave nothing readable
+        chosen.remove(rng.choice(('range', 'steep', 'blur')))
+        spare = [e for e in ('cover', 'light') if e not in chosen]
+        if spare and len(chosen) < k:
+            chosen.add(rng.choice(spare))
+    hfov = rng.uniform(66.5, 71.5)
+    cam.data.lens = 36 / (2 * math.tan(math.radians(hfov / 2)))
+    focal = img_w / (2 * math.tan(math.radians(hfov / 2)))
+    lit = [r for r in match['robots'] if r['lit']]
+    labels, truth, note = [], [], {}
+    for attempt in range(40):
+        match_reset()
+        s.view_settings.exposure = base_exposure
+        s.render.use_motion_blur, s.cycles.samples = False, max(2, a.samples)
+        effects = set(chosen)
+        owner = lit[0] if rng.random() < 0.6 else rng.choice(lit)
+        target = rng.choice(owner['panels'])[6]
+        depsgraph_now()
+        pos = target.matrix_world.translation.copy()
+        normal = target.matrix_world.to_3x3() @ Vector((0, 0, 1))
+        turn = math.radians(rng.uniform(55, 75) if 'steep' in effects else rng.uniform(0, 50))
+        dist = rng.uniform(5.0, 8.0) if 'range' in effects else rng.uniform(1.4, 5.0)
+        if 'steep' in effects:
+            if 'range' in effects:
+                turn, dist = math.radians(rng.uniform(55, 60)), rng.uniform(5.0, 6.0)
+            dist = min(dist, 13.0 * math.cos(turn))  # keep it at least about 6 px wide
+        heading = math.atan2(normal.y, normal.x) + rng.choice((-1, 1)) * turn
+        cam.location = pos + Vector((math.cos(heading) * dist, math.sin(heading) * dist, 0))
+        cam.location.z = rng.uniform(0.22, 0.60) if rng.random() < 0.85 else rng.uniform(0.60, 1.5)
+        if room and (abs(cam.location.x) > room[0] - 0.4 or cam.location.y > room[1] - 0.4 or cam.location.y < -9.0):
+            continue
+        aim = pos + Vector((-math.sin(heading), math.cos(heading), 0)) * rng.uniform(-0.3, 0.3) * dist + Vector((0, 0, rng.uniform(-0.12, 0.12) * dist))
+        roll = rng.uniform(-13, 13) if rng.random() < 0.2 else rng.uniform(-4, 4)
+        euler = aim_camera(cam.location, aim, roll).to_euler('XYZ')
+        set_camera(cam.location.copy(), euler, None)
+        if close_from_above(cam.location) or covered_share(target, depsgraph_now()) > 0.12:
+            continue
+        note = {}
+        if 'cover' in effects:
+            note['cover'] = add_cover(rng, target, owner)
+            if note['cover'] is None:
+                continue
+        if 'light' in effects:
+            _, slot, dots = next(x for x in led_panels if x[0] is target)
+            note['light'], note['sensor'] = light_effect(rng, target, slot, dots)
+        if 'blur' in effects:
+            width = 0.12 * focal * max(0.3, math.cos(turn)) / dist
+            motion, direction, note['smear_px'] = match_motion(rng, dist, width, focal)
+            head = motion.get('head', 0.0)
+            tilt = 0.35 * head * math.sin(direction)
+            for frame, off in ((0, -1), (1, 0), (2, 1)):
+                cam.rotation_euler = Euler((euler.x + off * tilt, euler.y, euler.z + off * head), 'XYZ')
+                cam.keyframe_insert(data_path='rotation_euler', frame=frame)
+                for rb in match['robots']:
+                    here = rb['robot'].location.copy() if frame == 0 else rb['here']
+                    rb['here'] = here
+                    mine = 1 if rb is owner else 0.5
+                    rb['robot'].location = here + Vector((math.cos(direction), math.sin(direction), 0)) * off * mine * motion.get('drive', 0.0)
+                    rb['robot'].rotation_euler = (0, 0, rb['yaw'] + off * mine * motion.get('spin', 0.0))
+                    rb['robot'].keyframe_insert(data_path='location', frame=frame)
+                    rb['robot'].keyframe_insert(data_path='rotation_euler', frame=frame)
+            s.render.use_motion_blur, s.render.motion_blur_shutter = True, MATCH_SHUTTER
+            s.cycles.samples = MATCH_BLUR_SAMPLES
+            s.frame_set(1)
+        labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
+        graph = depsgraph_now()
+        note['covered'] = round(covered_share(target, graph), 2)
+        middle = camera_point(pos)
+        found = any(max(abs(c - d) for c, d in zip(q['position'], middle)) < 0.01 for q in truth)
+        # Reject labels nobody could read: nearly edge-on or mostly hidden panels.
+        edge_on = any(-sum(c * d for c, d in zip(q['normal'], q['position'])) / math.dist(q['position'], (0, 0, 0)) < MATCH_MIN_COS for q in truth)
+        # The main robot must show one panel a person can read.
+        front = max([panel_width_px(x[6], img_w, img_h) for x in owner['panels'] if labelled(x[6], truth)], default=0)
+        if found and front >= MATCH_FRONT_PX and not clipped and not edge_on and all(covered_share(x[6], graph) <= 0.55 for x in pending if labelled(x[6], truth)):
+            break
+        labels = []
+    note.update(decoys=match['decoys'], effects=sorted(effects), distance=round(dist, 2), turn_degrees=round(math.degrees(turn), 1), attempts=attempt + 1)
+    return labels, truth, hfov, note
+
+
 vps = max(1, a.views_per_scene)
 cur_scene_idx = -1
 instance_index = (a.start_index // vps) * 4
@@ -1013,6 +1391,8 @@ for index in range(a.start_index, end_index):
             scene_type = 3 if scene_roll < 0.55 else (2 if scene_roll < 0.80 else 0)
         else:
             scene_type = 3 if scene_roll < 0.50 else (2 if scene_roll < 0.76 else (0 if scene_roll < 0.91 else 1))
+        if MATCH:  # open floor or a large room: long views need the space
+            scene_type = 3 if scene_roll < 0.65 else 2
 
         for obj in arena_arcc:
             obj.hide_render = (scene_type != 0)
@@ -1070,6 +1450,8 @@ for index in range(a.start_index, end_index):
             cube('room-floor', (0, 0, -0.04), (22, 22, 0.08), fmat)
             room_back_y = rng.uniform(4.5, 9.5)
             room_half_x = rng.uniform(3.2, 7.5)
+            if MATCH:
+                room_back_y, room_half_x = room_back_y + 1.5, room_half_x * 0.4 + 6.0
             cube('room-back-wall', (0, room_back_y, 2.2), (22, 0.2, 4.5), wmat)
             cube('room-left-wall', (-room_half_x, 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
             cube('room-right-wall', (room_half_x, 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
@@ -1133,7 +1515,7 @@ for index in range(a.start_index, end_index):
             light.data.color = col
             light.data.size = sz
 
-        is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % 12 == 0)
+        is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % (24 if MATCH else 12) == 0)
 
         if is_empty:
             cam_z = rng.uniform(0.22, 1.6)
@@ -1304,7 +1686,10 @@ for index in range(a.start_index, end_index):
                 orob, ol, ow, oz = build_boxy_robot(opos, rng.uniform(-math.pi, math.pi), 0.0, ocol, rng, lit=False)
                 attach_panel(orob, (ol * 0.5 + 0.055, 0, oz), (0, -0.2, 0), ocol * 4 + oid, ocol, oid, False, False, False, unlit_bar_mat, frame_mats[0], lit=False)
 
-        if not is_empty:
+        if MATCH and not is_empty:
+            first_panel_pos = match_scene(random.Random(f'{a.seed}-{scene_idx}-match'), pending)
+            primary_actor = pending[0][0]
+        elif not is_empty:
             count = rng.choices((1, 2), (6, 4))[0] if target_d < 1.25 else rng.choices((1, 2, 3), (3, 5, 2))[0]
             if CONFUSABLE:
                 count = max(2, count)
@@ -1586,6 +1971,14 @@ for index in range(a.start_index, end_index):
         set_camera(loc, aim_camera(loc, target, cur_roll).to_euler('XYZ'), (d_pitch, d_yaw) if use_mb else None)
         labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
 
+    match_note = None
+    if MATCH and not is_empty:
+        for actor in temp_hidden:
+            set_subtree_hide(actor, False)
+        temp_hidden = []
+        labels, truth, hfov_deg, match_note = match_view(random.Random(f'{a.seed}-{index}-match-view'), pending, img_w, img_h,
+                                                         (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
+
     stem = f'{index:06d}'
     (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
     sidecar = dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth,
@@ -1593,8 +1986,12 @@ for index in range(a.start_index, end_index):
     if LED:
         update_leds(img_w, img_h)
         sidecar['unlabelled'] = unlabelled_panels(img_w, img_h)
+    if match_note:
+        sidecar['match_hard'] = match_note
     (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
     bpy.ops.render.render(write_still=True)
     for actor in temp_hidden:
         set_subtree_hide(actor, False)
+    if match_note:
+        match_reset()

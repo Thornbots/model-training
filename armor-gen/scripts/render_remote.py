@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render from the tail of one split on a machine the hub cannot reach, upload each chunk
+"""Render from the tail of the given splits on a machine the hub cannot reach, upload each chunk
 to the hub's inbox and merge it there. Stops at --until (HH:MM) or when <work>/STOP exists."""
 import argparse
 import json
@@ -23,19 +23,22 @@ def main() -> None:
     p.add_argument('--hub', required=True)
     p.add_argument('--hub-root', required=True)
     p.add_argument('--push', default='')
-    p.add_argument('--split', default='x_std')
+    p.add_argument('--split', nargs='+', default=['x_std=0.6', 'x_match_hard=0.4'], metavar='NAME=SHARE')
     p.add_argument('--size', type=int, default=100)
     p.add_argument('--until', required=True)
     a = p.parse_args()
     h = json.loads(a.config.read_text())
     work = Path(h['work'])
-    count = next(s['count'] for s in json.loads((work / 'build/manifest.json').read_text())['splits'] if s['name'] == a.split)
+    counts = {s['name']: s['count'] for s in json.loads((work / 'build/manifest.json').read_text())['splits']}
+    shares = {n: float(x) for n, x in (v.split('=') for v in a.split)}
     end_at = now().replace(hour=int(a.until[:2]), minute=int(a.until[3:]), second=0)
     if end_at < now():
         end_at += timedelta(days=1)
     ledger = work / 'farm_remote.txt'
-    done = set(map(int, ledger.read_text().split())) if ledger.exists() else set()
-    todo = [s for s in range(count - a.size, -1, -a.size) if s not in done]
+    # Ledger lines are "split start"; older ones hold only the start of an x_std chunk.
+    done = {tuple((['x_std'] + x.split())[-2:]) for x in ledger.read_text().splitlines()} if ledger.exists() else set()
+    left = {n: [s for s in range(counts[n] - a.size, -1, -a.size) if (n, str(s)) not in done] for n in shares}
+    used = dict.fromkeys(shares, 0)
     lock, up, started, t0, n = threading.Lock(), threading.Lock(), now().isoformat(timespec='seconds'), time.time(), [0]
 
     def stop():
@@ -45,10 +48,12 @@ def main() -> None:
         fails = 0
         while not stop() and fails < 3:
             with lock:
-                start = todo.pop(0)
-            tag, t = f'{a.split}_{start:06d}', time.time()
+                split = min(shares, key=lambda n: (used[n] + 1) / shares[n])
+                start = left[split].pop(0)
+                used[split] += 1
+            tag, t = f'{split}_{start:06d}', time.time()
             try:
-                subprocess.run([h['python'], work / 'gen/scripts/render_chunk.py', '--work', work, '--split', a.split, '--start', str(start),
+                subprocess.run([h['python'], work / 'gen/scripts/render_chunk.py', '--work', work, '--split', split, '--start', str(start),
                                 '--end', str(start + a.size), *(x for k in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice')
                                                                for x in (f'--{k}', str(h[k])))], check=True, capture_output=True, text=True)
                 dt = time.time() - t
@@ -62,22 +67,22 @@ def main() -> None:
                 with lock:
                     n[0] += a.size
                     with open(ledger, 'a') as f:
-                        f.write(f'{start}\n')
+                        f.write(f'{split} {start}\n')
                 print(now().isoformat(timespec='seconds'), tag, f'render {dt:.0f}s, total {time.time() - t:.0f}s', n[0], flush=True)
                 subprocess.run(['rm', '-rf', work / 'chunks' / tag], check=True)
             except subprocess.CalledProcessError as e:
                 fails += 1
                 print('FAILED', tag, (e.stderr or '')[-400:], flush=True)
                 with lock:
-                    todo.insert(0, start)
+                    left[split].insert(0, start)
 
     threads = [threading.Thread(target=worker) for _ in range(h['workers'])]
     for t in threads:
         t.start()
     while any(t.is_alive() for t in threads):
-        left = max(0, (end_at - now()).total_seconds())
-        s = dict(machine=a.host, role='render', stage='render', done=n[0], total=round(n[0] * (1 + left / max(1, time.time() - t0))) or 1,
-                 unit='images', run='armor-v5', started=started, updated=now().isoformat(timespec='seconds'), note=f'{a.split} from the tail, uploads to {a.hub}')
+        seconds = max(0, (end_at - now()).total_seconds())
+        s = dict(machine=a.host, role='render', stage='render', done=n[0], total=round(n[0] * (1 + seconds / max(1, time.time() - t0))) or 1,
+                 unit='images', run='armor-v5', started=started, updated=now().isoformat(timespec='seconds'), note=f'{" and ".join(shares)} from the tail, uploads to {a.hub}')
         status = Path(h.get('status_dir', work))
         tmp = status / '.status.tmp'
         tmp.write_text(json.dumps(s))

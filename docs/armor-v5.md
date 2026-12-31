@@ -29,6 +29,11 @@ Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor
   the build and the checker.
 - **Camera:** no views from above 0.75 m within 1 m of a panel; ceiling views at most 1%.
 
+- **Match-hard** (`x_match_hard`, with held-out `val_hard` and `gate_hard`): 2 to 4 of these per image: 5 to 8 m range, 55 to 75°
+  turns, motion blur at real speeds over 3 ms, 20 to 50% cover, bad light, the yellow-white bar above panels, and several
+  robots. Truth files record which. About 15% of scenes add flat red and blue objects, unlabelled. Report hard and normal
+  scores separately.
+
 ## Data
 
 `armor_sets.py` fixes the test scenes by seed before rendering, so a set published from part of the data cannot leak
@@ -37,7 +42,7 @@ The gate profile is identical to v4's.
 
 `colour_check.py` measures the final JPEGs, and `publish_set.py` leaves out an image from any split if a labelled panel:
 
-- has a median hue outside 195 to 235° (blue) or -22 to 22° (red), when at least 12 px wide;
+- has a median hue outside 195 to 235° (blue) or -28 to 22° (red), when at least 12 px wide;
 - is blue, at least 12 px wide, and has more than 10% green-cyan lit pixels;
 - shows no team colour inside its own corners, at any size.
 

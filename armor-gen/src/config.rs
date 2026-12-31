@@ -215,6 +215,9 @@ pub struct Profile {
     /// Put look-alike numbers (1/7, 3/4), often in the other colour, in the same scene.
     #[serde(default)]
     pub confusable: bool,
+    /// Match-like hard views: far, turned, blurred, covered and badly lit panels in combination.
+    #[serde(default)]
+    pub match_hard: bool,
     /// Overrides the LED face set's `emission_strength`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub led_strength: Option<[f64; 2]>,
