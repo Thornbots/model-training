@@ -89,3 +89,15 @@ blue, except B set 5 epoch 9 once on gate-hard.
 
 The minimums are recall 0.909 and precision 0.976 on every set, v4's scores on its own gate, which shows the old panels.
 B set 5 epoch 9 misses them. v3 finds almost no LED panels: recall 0.071 on gate-hard and 0.019 on real frames at 0.25.
+
+**Chosen: A set 6 epoch 4 at confidence 0.35**, with the duplicate rule on the robot (IoU 0.6). It has the best recall on both
+gates and passes every minimum at 0.35 as is. With duplicates removed:
+
+| Set | Recall | Precision | Class accuracy | Mean corner error, px |
+| --- | --- | --- | --- | --- |
+| gate | 0.953 | 0.987 | 0.961 | 0.81 |
+| gate-hard | 0.963 | 0.984 | 0.954 | 0.55 |
+| real | 1.000 | 0.990 | 1.000 | 0.66 |
+
+It was picked on these same sets, so expect slightly lower numbers in use. Weights and model card:
+[trained-models#4](https://github.com/Thornbots/trained-models/pull/4).

@@ -279,7 +279,10 @@ fn check_rejects_wrong_kinds_sizes_and_views() {
     assert!(ok(&p, &label, &led));
     p["panels"][0]["pattern"] = json!("3");
     assert!(!ok(&p, &label, &led) && !ok(&t, &label, &led));
-    let bigger = Rules { spacing_m: 0.14, ..rules() };
+    let bigger = Rules {
+        spacing_m: 0.14,
+        ..rules()
+    };
     assert!(!ok(&t, &label, &bigger));
     let mut high = t.clone();
     high["camera"] = json!({"height": 1.2, "up_degrees": -30.0});
@@ -381,7 +384,9 @@ fn led_panel_matches_the_2027_contract() {
     // Keypoints are LED centres: the ends of the straight border columns, in the window plane.
     for k in panel_keypoints(g) {
         assert_eq!(k[2], 0.0);
-        assert!(border.iter().any(|b| (b[0] / 1000.0 - k[0]).abs() < 1e-5 && (b[1] / 1000.0 - k[1]).abs() < 1e-5));
+        assert!(border
+            .iter()
+            .any(|b| (b[0] / 1000.0 - k[0]).abs() < 1e-5 && (b[1] / 1000.0 - k[1]).abs() < 1e-5));
     }
     // The label box is the border plus 5 mm.
     let (mx, my) = border.iter().fold((0.0f64, 0.0f64), |(x, y), b| (x.max(b[0]), y.max(b[1])));
@@ -399,14 +404,20 @@ fn led_housing_has_the_drawn_size_and_faces_outward() {
     let m = mesh::led_housing(2.5);
     let (lo, hi) = m.bounds();
     let size: Vec<f32> = (0..3).map(|i| (hi[i] - lo[i]) * 1000.0).collect();
-    assert!((size[0] - 141.0).abs() < 0.01 && (size[1] - 125.0).abs() < 0.01 && (size[2] - 22.0).abs() < 0.01, "{size:?}");
+    assert!(
+        (size[0] - 141.0).abs() < 0.01 && (size[1] - 125.0).abs() < 0.01 && (size[2] - 22.0).abs() < 0.01,
+        "{size:?}"
+    );
     let volume: f64 = m
         .indices
         .chunks(3)
         .map(|t| {
             let p = |i: u32| m.positions[i as usize].map(f64::from);
             let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
-            dot(&a, &[b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]]) / 6.0
+            dot(
+                &a,
+                &[b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]],
+            ) / 6.0
         })
         .sum();
     assert!(volume > 0.0, "inward winding: {volume}");

@@ -290,7 +290,10 @@ impl Config {
             }
         }
         if let Some(led) = &g.led_panel {
-            let (w, h) = ((led.cols - 1) as f64 * led.pitch_mm / 1000.0, (led.rows - 3) as f64 * led.pitch_mm / 1000.0);
+            let (w, h) = (
+                (led.cols - 1) as f64 * led.pitch_mm / 1000.0,
+                (led.rows - 3) as f64 * led.pitch_mm / 1000.0,
+            );
             if (g.light_bar_spacing_m - w).abs() > 1e-5 || (g.light_bar_length_m - h).abs() > 1e-5 {
                 bail!("geometry: keypoint spacing/length must be the straight border columns' ends, {w} x {h} m");
             }
@@ -304,7 +307,11 @@ impl Config {
                         })
                 });
                 if rows.len() != led.rows || !inner {
-                    bail!("led_panel.patterns.{name} must be {} rows of {} '.'/'#', border left empty", led.rows, led.cols);
+                    bail!(
+                        "led_panel.patterns.{name} must be {} rows of {} '.'/'#', border left empty",
+                        led.rows,
+                        led.cols
+                    );
                 }
             }
         } else if g.face_width_m / 2.0 > g.light_bar_spacing_m / 2.0 - g.light_bar_width_m / 2.0 {
@@ -328,14 +335,21 @@ impl Config {
                 bail!("face_sets.{name}: {} faces need emission_strength", set.style);
             }
             if set.style == "led" {
-                let led = g.led_panel.as_ref().with_context(|| format!("face_sets.{name}: led faces need geometry.led_panel"))?;
+                let led = g
+                    .led_panel
+                    .as_ref()
+                    .with_context(|| format!("face_sets.{name}: led faces need geometry.led_panel"))?;
                 for c in &self.classes {
                     let pattern = self.face_name(name, c)?;
                     if !led.patterns.contains_key(pattern) {
                         bail!("face_sets.{name}: unknown pattern {pattern}");
                     }
                 }
-                if let Some(extra) = led.patterns.keys().find(|p| !self.classes.iter().any(|c| self.face_name(name, c).ok() == Some(p))) {
+                if let Some(extra) = led
+                    .patterns
+                    .keys()
+                    .find(|p| !self.classes.iter().any(|c| self.face_name(name, c).ok() == Some(p)))
+                {
                     bail!("led_panel.patterns.{extra}: no class shows it, and unlabelled patterns are not allowed");
                 }
             }

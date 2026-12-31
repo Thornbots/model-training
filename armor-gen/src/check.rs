@@ -67,7 +67,10 @@ impl Rules {
         let mut classes: Vec<_> = cfg.classes.iter().collect();
         classes.sort_by_key(|c| c.id);
         let patterns = match cfg.face_sets.iter().find(|(_, s)| s.style == "led") {
-            Some((set, _)) => classes.iter().map(|c| cfg.face_name(set, c).map(String::from)).collect::<Result<_>>()?,
+            Some((set, _)) => classes
+                .iter()
+                .map(|c| cfg.face_name(set, c).map(String::from))
+                .collect::<Result<_>>()?,
             None => vec![],
         };
         Ok(Rules {
@@ -122,7 +125,9 @@ pub fn check_pair(truth_json: &str, label: &str, rules: &Rules, s: &mut Summary)
             let centre = [0, 1, 2].map(|i| k.iter().map(|q| q[i]).sum::<f64>() / k.len() as f64);
             dist(&centre, &[0.0; 3])
         });
-        let nearest = labelled.chain(t.unlabelled.iter().map(|u| u.distance)).fold(f64::INFINITY, f64::min);
+        let nearest = labelled
+            .chain(t.unlabelled.iter().map(|u| u.distance))
+            .fold(f64::INFINITY, f64::min);
         ensure!(
             c.height <= HIGH_M || nearest >= CLOSE_M,
             "close view from above: camera at {:.2} m, panel {nearest:.2} m away",
@@ -174,7 +179,10 @@ pub fn check_pair(truth_json: &str, label: &str, rules: &Rules, s: &mut Summary)
             ensure!(k[2] > 0.0, "keypoint {i} behind the camera");
             uv[i] = project(k, focal, t.width / 2.0, t.height / 2.0);
         }
-        ensure!(is_convex_clockwise(&uv), "corners are not TL TR BR BL of a panel facing the camera: {uv:?}");
+        ensure!(
+            is_convex_clockwise(&uv),
+            "corners are not TL TR BR BL of a panel facing the camera: {uv:?}"
+        );
         for i in 0..4 {
             let (lx, ly, v) = (fields[5 + 3 * i], fields[6 + 3 * i], fields[7 + 3 * i]);
             ensure!(v as u32 == p.visibility[i], "visibility mismatch at keypoint {i}");
