@@ -1,7 +1,7 @@
 # Armor v5: 2027 LED panels
 
 Generator, data and gate for the 2027 armor panel, which shows its number on an LED grid and has no light bars.
-Results are added when the gate has been run.
+Scores are under [Results](#results).
 
 ## Panel
 
@@ -71,3 +71,21 @@ The scripts in `armor-gen/train/` run on each training machine from `~/scratch/a
 - `check_export.py` runs the checkpoint and the ONNX on the same images and fails if any detection differs.
 - `rank_models.py` scores candidates on each test set and applies the minimums and ranking described at its top.
   The official score takes the output as is; a second table drops the less confident of two boxes with IoU 0.6 or more.
+
+## Results
+
+Scored 2026-12-31 on one machine at confidence 0.45, output as is. Pairs are gate / gate-hard: 2,845 and 2,048 labelled
+panels. Real is 136 real frames (207 panels) that were never trained on. Far means under 15 px wide. No model confused red with
+blue, except B set 5 epoch 9 once on gate-hard.
+
+| Model | Recall | Precision | Far recall | Class accuracy | Mean corner error, px | Real recall / precision |
+| --- | --- | --- | --- | --- | --- | --- |
+| A set 5 epoch 7 | 0.925 / 0.938 | 0.985 / 0.986 | 0.904 / 0.934 | 0.962 / 0.951 | 0.80 / 0.56 | 0.990 / 0.995 |
+| A set 6 epoch 1 | 0.919 / 0.931 | 0.989 / 0.989 | 0.885 / 0.933 | 0.966 / 0.959 | 0.87 / 0.57 | 0.990 / 0.990 |
+| A set 6 epoch 4 | 0.935 / 0.944 | 0.984 / 0.983 | 0.908 / 0.945 | 0.969 / 0.960 | 0.80 / 0.54 | 0.995 / 0.986 |
+| B set 5 epoch 9 | 0.908 / 0.931 | 0.981 / 0.975 | 0.889 / 0.923 | 0.964 / 0.964 | 0.65 / 0.51 | 1.000 / 0.986 |
+| B set 6 epoch 4 | 0.911 / 0.939 | 0.986 / 0.984 | 0.889 / 0.933 | 0.969 / 0.970 | 0.59 / 0.47 | 1.000 / 0.981 |
+| B set 6 epoch 5 | 0.912 / 0.938 | 0.986 / 0.985 | 0.890 / 0.932 | 0.968 / 0.973 | 0.59 / 0.47 | 0.995 / 0.981 |
+
+The minimums are recall 0.909 and precision 0.976 on every set, v4's scores on its own gate, which shows the old panels.
+B set 5 epoch 9 misses them. v3 finds almost no LED panels: recall 0.071 on gate-hard and 0.019 on real frames at 0.25.
