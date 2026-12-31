@@ -46,6 +46,9 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long, default_value_t = 0.5)]
         tolerance_px: f64,
+        /// The set was labelled with `--corners bars`: expect old light-bar corners on LED panels.
+        #[arg(long)]
+        bar_corners: bool,
     },
 }
 
@@ -90,8 +93,16 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Cmd::Check { dir, tolerance_px } => {
-            let s = check::run(&dir, &check::Rules::new(&cfg, tolerance_px)?)?;
+        Cmd::Check {
+            dir,
+            tolerance_px,
+            bar_corners,
+        } => {
+            let mut rules = check::Rules::new(&cfg, tolerance_px)?;
+            if bar_corners {
+                (rules.spacing_m, rules.length_m) = check::OLD_BARS_M;
+            }
+            let s = check::run(&dir, &rules)?;
             println!(
                 "{}: {} images ({} empty), {} panels, {} keypoints within {tolerance_px} px (max {:.3} px)",
                 dir.display(),

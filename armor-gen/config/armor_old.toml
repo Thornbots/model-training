@@ -1,0 +1,202 @@
+# Pre-2027 armor panels (printed number between two light bars) in armor_v5.toml's scenes and light.
+base = "armor_v5.toml"
+remove = ["geometry.led_panel", "face_sets.led", "render.face_mix"]
+
+[geometry]
+light_bar_spacing_m = 0.135    # the robot's armor_geometry.yaml
+light_bar_length_m = 0.055
+light_bar_width_m = 0.0072    # the lit part: the plate covers the inner 5 mm of the CAD's 12 mm bars
+light_bar_depth_m = 0.012
+light_bar_front_m = -0.0027    # AM02 CAD: the bars sit in the plate's side notches
+plate_width_m = 0.135
+plate_thickness_m = 0.003
+face_width_m = 0.1186          # the sticker files' own aspect, 1.078
+face_height_m = 0.110
+face_offset_m = 0.002
+label_box_half_height_m = 0.048
+
+[geometry.frame_cad]
+obj = "${ARMOR_ASSETS}/CAD/AM02.obj"
+axes = ["z", "y", "x"]
+offset_mm = [45.0, -64.0, 7.907]
+fit_bar_spacing_m = 0.1309     # centres of the lit part in the CAD
+skip_objects = ["Solid002", "Solid003"]
+
+[geometry.sticker_panel]
+bar_strength = [1.5, 40.0]
+
+[face_sets.sticker]
+dir = "${ARMOR_ASSETS}/image"
+style = "printed"
+[face_sets.sticker.images]
+hero = "1.png"
+engineer = "2.png"
+infantry = "3.png"
+sentry = "Sentry.png"
+
+[render]
+face_mix = { sticker = 1.0 }
+
+[[classes]]
+id = 0
+name = "blue_1"
+team = "blue"
+robot = "hero"
+
+[[classes]]
+id = 1
+name = "blue_2"
+team = "blue"
+robot = "engineer"
+
+[[classes]]
+id = 2
+name = "blue_3"
+team = "blue"
+robot = "infantry"
+
+[[classes]]
+id = 3
+name = "blue_sentry"
+team = "blue"
+robot = "sentry"
+
+[[classes]]
+id = 4
+name = "red_1"
+team = "red"
+robot = "hero"
+
+[[classes]]
+id = 5
+name = "red_2"
+team = "red"
+robot = "engineer"
+
+[[classes]]
+id = 6
+name = "red_3"
+team = "red"
+robot = "infantry"
+
+[[classes]]
+id = 7
+name = "red_sentry"
+team = "red"
+robot = "sentry"
+
+# New seeds, except the gate: it shows the same scenes as the v4 gate.
+
+[[splits]]
+name = "old_std"
+profile = "std"
+count = 3000
+seed = 5101
+
+[[splits]]
+name = "old_bright"
+profile = "bright"
+count = 1700
+seed = 5102
+
+[[splits]]
+name = "old_hard"
+profile = "hard"
+count = 1700
+seed = 5103
+
+[[splits]]
+name = "old_bright_hard"
+profile = "bright_hard"
+count = 1700
+seed = 5104
+
+[[splits]]
+name = "old_neg"
+profile = "neg"
+count = 1000
+seed = 5105
+
+[[splits]]
+name = "old_far"
+profile = "x_far"
+count = 1700
+seed = 5202
+
+[[splits]]
+name = "old_steep"
+profile = "x_steep"
+count = 1500
+seed = 5203
+
+[[splits]]
+name = "old_confuse"
+profile = "x_confuse"
+count = 1200
+seed = 5204
+
+[[splits]]
+name = "old_match_hard"
+profile = "x_match_hard"
+count = 3000
+seed = 5205
+
+[[splits]]
+name = "old_objects"
+profile = "x_objects"
+count = 400
+seed = 5208
+
+[[splits]]
+name = "old_val"
+profile = "val"
+count = 800
+seed = 5106
+
+[[splits]]
+name = "old_val_hard"
+profile = "match_hard_heldout"
+count = 400
+seed = 5206
+
+[[splits]]
+name = "old_gate"
+profile = "gate"
+count = 1500
+seed = 4107
+
+[[splits]]
+name = "old_gate_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 5207
+
+[[splits]]
+name = "old_test_std"
+profile = "std"
+count = 340
+seed = 5300
+
+[[splits]]
+name = "old_test_bright"
+profile = "bright"
+count = 340
+seed = 5301
+
+[[splits]]
+name = "old_test_hard"
+profile = "hard"
+count = 340
+seed = 5302
+
+[[splits]]
+name = "old_test_bright_hard"
+profile = "bright_hard"
+count = 340
+seed = 5303
+
+[[splits]]
+name = "old_test_neg"
+profile = "neg"
+count = 140
+seed = 5304

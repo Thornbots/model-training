@@ -71,7 +71,7 @@ fn keypoint_z(g: &Geometry) -> f64 {
     if g.led_panel.is_some() {
         0.0
     } else {
-        g.light_bar_depth_m
+        g.light_bar_front_m.unwrap_or(g.light_bar_depth_m)
     }
 }
 

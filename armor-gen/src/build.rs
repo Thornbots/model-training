@@ -198,8 +198,8 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
             meshes.insert(set.clone(), format!("meshes/{stem}.gltf"));
         }
         let mut entry = json!({"id": class.id, "name": class.name, "team": class.team, "robot": class.robot, "meshes": meshes});
-        if let Some(set) = sets.iter().find(|s| cfg.face_sets[*s].style == "led") {
-            entry["pattern"] = json!(cfg.face_name(set, class)?);
+        if let Some(shown) = cfg.patterns()?.get(class.id as usize) {
+            entry["pattern"] = json!(shown);
         }
         classes.push(entry);
     }
@@ -242,6 +242,9 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
     if let Some(led) = &g.led_panel {
         let patterns: BTreeMap<&String, Vec<[f64; 2]>> = led.patterns.keys().map(|k| (k, led.pattern_mm(k))).collect();
         manifest["led"] = json!({"border_mm": led.border_mm(), "patterns_mm": patterns, "face_m": [g.face_width_m, g.face_height_m]});
+    }
+    if let Some(sticker) = &g.sticker_panel {
+        manifest["sticker"] = json!(sticker);
     }
     let path = out.join("manifest.json");
     std::fs::write(&path, serde_json::to_string_pretty(&manifest)? + "\n")?;

@@ -27,8 +27,10 @@ p.add_argument('--out', type=Path, help='split output directory')
 p.add_argument('--device', help='OPTIX, CUDA, HIP, METAL or CPU')
 p.add_argument('--sim', type=Path)
 p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
+p.add_argument('--corners', choices=('native', 'bars'), default='native', help="bars: label LED panels where an old panel's light bar ends would be; needs --truth-only")
 p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
+assert cli.corners == 'native' or cli.truth_only, '--corners bars only rewrites labels'
 
 M = json.loads(cli.manifest.read_text())
 MANIFEST_DIR = cli.manifest.parent
@@ -75,6 +77,9 @@ RIG_SHARE = PROFILE.get('rig_share') or 0.0
 CONFUSABLE = PROFILE.get('confusable', False)
 LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
+STICKER = M.get('sticker')  # pre-2027 panel: printed number between two light bars
+TRACKED = bool(LED or STICKER)  # record every panel, so none is left out silently
+SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0725, 0.0460)  # half size of the part that identifies a panel
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 OVEREXPOSED = PROFILE.get('overexposed', False)
@@ -332,6 +337,19 @@ for c in M['classes']:
             lk.remove(link)
         lk.new(tex.outputs['Color'], gain.inputs[1])
         lk.new(gain.outputs[0], bs.inputs['Base Color'])
+        if STICKER:
+            lift = nd.new('ShaderNodeMixRGB')
+            lift.label, lift.blend_type = 'sticker_lift', 'ADD'
+            lift.inputs[0].default_value, lift.inputs[2].default_value = 1.0, (0.0, 0.0, 0.0, 1.0)
+            lk.new(gain.outputs[0], lift.inputs[1])
+            lk.new(lift.outputs[0], bs.inputs['Base Color'])
+            # A large-armour sticker is wider than the quad: show its middle instead of squeezing the number.
+            face = parts['face']
+            size = [max(v.co[i] for v in face.vertices) - min(v.co[i] for v in face.vertices) for i in (0, 1)]
+            share = size[0] / size[1] / (tex.image.size[0] / tex.image.size[1])
+            if share < 0.97:
+                for uv in face.uv_layers.active.data:
+                    uv.uv.x = 0.5 + (uv.uv.x - 0.5) * share
         bs.inputs['Roughness'].default_value = 0.45
         fm['face_style'] = M['face_sets'][face_set]['style']
         fm['face_set'] = face_set
@@ -355,7 +373,7 @@ LED_COLOURS = (
     ((1.0, 0.010, 0.004), (1.0, 0.018, 0.005), (1.0, 0.028, 0.008), (1.0, 0.040, 0.012), (1.0, 0.026, 0.022)),
 )
 # Share of AgX scenes; the rest clip per channel ("Standard"), as real cameras do on LEDs.
-AGX_P = (0.12 if MATCH else 0.25) if LED else 0.78
+AGX_P = (0.12 if MATCH else 0.25) if TRACKED else 0.78
 
 
 class LedSlot:
@@ -480,6 +498,48 @@ def update_leds(img_w, img_h):
 
 
 LED_PATTERN = {c['id']: c.get('pattern') for c in M['classes']}
+
+# --- Pre-2027 panels ---------------------------------------------------------
+# Display-linear colour of a bar's core, measured on real camera frames: blue bars show cyan cores with a deep
+# blue glow, red ones pink to orange cores with a red glow. Only the team's own channel goes past full scale.
+bar_looks = {}
+
+
+def bar_look(rng, color):
+    lo, hi = PROFILE.get('bar_strength') or STICKER['bar_strength']
+    level = math.exp(rng.uniform(math.log(lo), math.log(hi)))
+    if color == 0:
+        return dict(color=0, level=level, second=rng.uniform(0.48, 0.92), third=math.exp(rng.uniform(math.log(0.006), math.log(0.42))))
+    green = math.exp(rng.uniform(math.log(0.03), math.log(0.55)))
+    blue = green * rng.uniform(0.30, 1.15)
+    return dict(color=1, level=level, second=min(green, 0.10 + 1.2 * blue), third=blue)  # never amber
+
+
+def update_bars():
+    """Set every bar's emission for this view's exposure."""
+    scale = 2.0 ** -s.view_settings.exposure
+    for name, q in bar_looks.items():
+        dim = min(1.0, q['level'])
+        rgb = [q['level'], dim * q['second'], dim * q['third']]
+        if q['color'] == 0:
+            rgb.reverse()
+        bs = bpy.data.materials[name].node_tree.nodes.get('Principled BSDF')
+        bs.inputs['Emission Color'].default_value = (*(v / q['level'] for v in rgb), 1.0)
+        bs.inputs['Emission Strength'].default_value = q['level'] * scale
+
+
+def sticker_scene():
+    """This scene's bar looks and print: how white the number and how grey the plate looks."""
+    for c_idx in range(2):
+        for bmat in bar_mats[c_idx]:
+            bar_looks[bmat.name] = bar_look(random.Random(f'{a.seed}-{cur_scene_idx}-{bmat.name}'), c_idx)
+    rng = random.Random(f'{a.seed}-{cur_scene_idx}-print')
+    gain, lift = rng.uniform(0.60, 1.0), math.exp(rng.uniform(math.log(0.004), math.log(0.05)))
+    for mat in face_mats:
+        for n in mat.node_tree.nodes:
+            if n.label in ('sticker_gain', 'sticker_lift'):
+                v = gain if n.label == 'sticker_gain' else lift
+                n.inputs[2].default_value = (v, v, v, 1.0)
 
 
 def pick_face_set(rng):
@@ -651,6 +711,9 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
         return panel, face_set
     part('armor face', parts['face'], panel)
     bmat = bar_mat if lit else unlit_bar_mat
+    if STICKER:
+        led_panels.append((panel, None, None))
+        panel['led_kind'], panel['bar_mat'] = LED_PATTERN[cls] if lit else 'unlit', bmat.name
     for side in ('light_bar_left', 'light_bar_right'):
         part('bar', parts[side], panel, mat=bmat)
     return panel, face_set
@@ -953,7 +1016,7 @@ def window_view(panel, depsgraph, img_w, img_h):
     nx, ny, seen = 15, 13, []
     for i in range(nx):
         for j in range(ny):
-            p = panel.matrix_world @ Vector((0.0547 * (2 * i / (nx - 1) - 1), 0.0482 * (2 * j / (ny - 1) - 1), 0.001))
+            p = panel.matrix_world @ Vector((SEEN_X * (2 * i / (nx - 1) - 1), SEEN_Y * (2 * j / (ny - 1) - 1), 0.001))
             if camera_point(p)[2] <= 0.05:
                 continue
             x, y = project(p, img_w, img_h)
@@ -966,14 +1029,14 @@ def window_view(panel, depsgraph, img_w, img_h):
     if not seen:
         return 0.0, 0.0, None
     # Pixels per step of the grid at the seen points' middle, from the panel's own axes.
-    mid = panel.matrix_world @ Vector((0.0547 * (2 * sum(q[0] for q in seen) / len(seen) / (nx - 1) - 1),
-                                       0.0482 * (2 * sum(q[1] for q in seen) / len(seen) / (ny - 1) - 1), 0.001))
+    mid = panel.matrix_world @ Vector((SEEN_X * (2 * sum(q[0] for q in seen) / len(seen) / (nx - 1) - 1),
+                                       SEEN_Y * (2 * sum(q[1] for q in seen) / len(seen) / (ny - 1) - 1), 0.001))
     m3, step = panel.matrix_world.to_3x3(), 0.002
     c, u, v = (Vector(project(q, img_w, img_h)) for q in (mid, mid + m3 @ Vector((step, 0, 0)), mid + m3 @ Vector((0, step, 0))))
     per_mm2 = abs((u - c).x * (v - c).y - (u - c).y * (v - c).x) / step ** 2
     share = len(seen) / (nx * ny)
     xs, ys = [q[2] for q in seen], [q[3] for q in seen]
-    return share, share * per_mm2 * 4 * 0.0547 * 0.0482, [min(xs), min(ys), max(xs), max(ys)]
+    return share, share * per_mm2 * 4 * SEEN_X * SEEN_Y, [min(xs), min(ys), max(xs), max(ys)]
 
 
 def add_left_out(pending, labels, truth, img_w, img_h):
@@ -1019,6 +1082,27 @@ def add_left_out(pending, labels, truth, img_w, img_h):
         skipped.append(dict(class_id=cls, identity=identity, colour=('blue', 'red')[color], distance=(o - cam.location).length,
                             turned_degrees=round(math.degrees(math.acos(min(1.0, facing))), 1), box=box, seen_box=seen, visible_share=round(share, 3), visible_px2=round(px2, 1), ignore=round(px2, 1) >= IGNORE_MIN_PX2))
     return skipped, lit_in_view
+
+
+def bar_corners(labels, truth, img_w, img_h):
+    """Move each LED panel's corners to where an old panel's bar ends would be: same centre, same plane."""
+    depsgraph = depsgraph_now()
+    x, y = 0.135 / 2, 0.055 / 2
+    out = []
+    for line, entry in zip(labels, truth):
+        panel = next(q[0] for q in led_panels if labelled(q[0], [entry]))
+        pts, fields, visibility = [panel.matrix_world @ Vector(k) for k in ((-x, y, 0), (x, y, 0), (x, -y, 0), (-x, -y, 0))], [], []
+        for point in pts:
+            u, v = project(point, img_w, img_h)
+            ray = point - cam.location
+            hit, _, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length - 0.001)
+            seen = 0 <= u < img_w and 0 <= v < img_h and (not hit or belongs_to(obj, panel))
+            visibility.append(2 if seen else 0)
+            fields += [u / img_w, v / img_h, 2] if seen else [0.0, 0.0, 0]
+        out.append(' '.join([*line.split()[:5], *map(str, fields)]))
+        entry.update(keypoints_camera=[camera_point(q) for q in pts], visibility=visibility, spacing=(pts[1] - pts[0]).length,
+                     length=(pts[3] - pts[0]).length, corners='bars', visible_share=entry.get('visible_share', 1.0))
+    return out, truth
 
 
 def unlabelled_panels(img_w, img_h):
@@ -1067,7 +1151,7 @@ def set_camera(loc, euler, blur):
 # Each image combines 2 to 4 of MATCH_VIEW and MATCH_SCENE. Everything draws from its own
 # random streams, so the other profiles render exactly as before.
 MATCH_VIEW = {'range': 1.5, 'steep': 1.7, 'blur': 1.0, 'cover': 1.1, 'light': 1.0}  # effect: weight
-MATCH_SCENE = ('indicator', 'crowd')
+MATCH_SCENE = ('crowd',) if STICKER else ('indicator', 'crowd')  # old robots have no indicator bar
 MATCH_NUMBERS = ((0, 0.27), (1, 0.15), (2, 0.28), (3, 0.30))  # class % 4: 1, 4, 3, 7
 MATCH_PARTNER = {0: (3, 3, 2, 1), 1: (0, 2), 2: (3, 3, 1, 0), 3: (0, 2)}  # numbers the first v5 model confused it with
 EXPOSURE_S = 0.003
@@ -1103,9 +1187,10 @@ def match_robot(rng, loc, yaw, cls, lit, indicator):
         for m_loc, _ in mounts:
             cube('armor-arm', (m_loc[0] * 0.85, m_loc[1] * 0.85, z - 0.01), (0.07, 0.055, 0.035), chassis_mats[0], robot)
     fmat = rng.choice(frame_mats)
+    bmat = rng.choice(bar_mats[color]) if STICKER else unlit_bar_mat
     panels = []
     for m_loc, m_rot in mounts:
-        panel, fs = attach_panel(robot, m_loc, m_rot, cls, color, identity, False, False, False, unlit_bar_mat, fmat, lit=lit)
+        panel, fs = attach_panel(robot, m_loc, m_rot, cls, color, identity, False, False, False, bmat, fmat, lit=lit)
         panels.append((robot, cls, color, identity, fs, lit, panel))
         if lit and indicator:
             # The yellow-white bar just above every panel of the demo robots. Never labelled.
@@ -1303,7 +1388,14 @@ def light_effect(rng, target, slot, dots):
     pos = target.matrix_world.translation.copy()
     ray = pos - cam.location
     flat = Vector((ray.x, ray.y, 0.0)).normalized()
-    bs = slot.mat.node_tree.nodes.get('Principled BSDF')
+    if STICKER:
+        mat = next(c for c in target.children if c.name.startswith('armor face')).data.materials[0]
+        lift = next(n for n in mat.node_tree.nodes if n.label == 'sticker_lift').inputs[2]
+        was = tuple(lift.default_value)
+        match['undo'].append(lambda: setattr(lift, 'default_value', was))
+        bs = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+    else:
+        bs = slot.mat.node_tree.nodes.get('Principled BSDF')
     old = {k: tuple(bs.inputs[k].default_value) if k == 'Base Color' else bs.inputs[k].default_value for k in ('Base Color', 'Roughness', 'Specular IOR Level')}
 
     def restore():
@@ -1316,6 +1408,8 @@ def light_effect(rng, target, slot, dots):
         view_object(cube('backlight', (c.x, c.y, rng.uniform(0.5, 1.2)), (0.03, rng.uniform(0.8, 2.0), rng.uniform(0.4, 0.9)), backlight_mat, rotation=(0, 0, math.atan2(flat.y, flat.x))))
     elif kind in ('glare', 'grey window'):
         grey = rng.uniform(0.08, 0.22)
+        if STICKER:
+            lift.default_value = (grey, grey, grey * 1.05, 1)
         bs.inputs['Base Color'].default_value = (grey, grey, grey * 1.05, 1)
         bs.inputs['Roughness'].default_value = rng.uniform(0.06, 0.16) if kind == 'glare' else rng.uniform(0.25, 0.5)
         bs.inputs['Specular IOR Level'].default_value = rng.uniform(0.5, 0.9)
@@ -1331,6 +1425,11 @@ def light_effect(rng, target, slot, dots):
             lamp.data.energy, lamp.data.size = rng.uniform(0.1, 0.8), rng.uniform(0.05, 0.12)
     elif kind == 'overexposed':
         s.view_settings.exposure += rng.uniform(0.4, 1.1)
+    elif kind == 'dim' and STICKER:
+        look = bar_looks[target['bar_mat']]
+        level = look['level']
+        match['undo'].append(lambda: look.update(level=level))
+        look['level'] = min(level, rng.uniform(0.35, 0.9))
     elif kind == 'dim':
         peak = rng.uniform(0.35, 0.9) / 2.0 ** s.view_settings.exposure / 0.3  # an LED line fills about 0.3 of its pixels
         amp = dots['amp'].copy()
@@ -1998,6 +2097,8 @@ for index in range(a.start_index, end_index):
                     em = rng.uniform(18.0, 55.0)
                 bmat.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = em
 
+        if STICKER:
+            sticker_scene()
         glare.threshold = rng.uniform(0.38, 1.35)
         glare.mix = rng.uniform(-0.55, 0.25)
         glare.size = rng.randint(5, 7)
@@ -2492,14 +2593,18 @@ for index in range(a.start_index, end_index):
         labels, truth, hfov_deg, object_note = object_view(random.Random(f'{a.seed}-{index}-object-view'), pending, img_w, img_h,
                                                            (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
 
-    skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if LED else ([], None)
+    skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if TRACKED else ([], None)
+    if cli.corners == 'bars':
+        labels, truth = bar_corners(labels, truth, img_w, img_h)
     stem = f'{index:06d}'
     (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
     sidecar = dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth,
                    camera=dict(height=round(cam.location.z, 4), up_degrees=round(math.degrees(math.asin((cam.matrix_world.to_3x3() @ Vector((0, 0, -1))).normalized().z)), 2)))
-    if LED:
+    if TRACKED:
         if not cli.truth_only:
             update_leds(img_w, img_h)
+            if STICKER:
+                update_bars()
         sidecar.update(skipped=skipped, lit_in_view=lit_in_view)
         sidecar['unlabelled'] = unlabelled_panels(img_w, img_h)
     if match_note:

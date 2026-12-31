@@ -75,10 +75,10 @@ pub fn face_quad(g: &Geometry) -> Mesh {
     }
 }
 
-/// Light bar boxes, left then right; front surface at z = light_bar_depth_m.
+/// Light bar boxes, left then right; front surface at z = light_bar_front_m, or their depth.
 pub fn light_bars(g: &Geometry) -> [Mesh; 2] {
     let size = [g.light_bar_width_m, g.light_bar_length_m, g.light_bar_depth_m];
-    let z = g.light_bar_depth_m / 2.0;
+    let z = g.light_bar_front_m.unwrap_or(g.light_bar_depth_m) - g.light_bar_depth_m / 2.0;
     let x = g.light_bar_spacing_m / 2.0;
     [cuboid([-x, 0.0, z], size), cuboid([x, 0.0, z], size)]
 }
@@ -168,9 +168,12 @@ pub fn load_frame_cad(path: &Path, cad: &FrameCad, g: &Geometry) -> Result<Mesh>
     let axes = [axis_index(&cad.axes[0])?, axis_index(&cad.axes[1])?, axis_index(&cad.axes[2])?];
     let sx = g.light_bar_spacing_m / cad.fit_bar_spacing_m;
     let mut m = Mesh::default();
+    let mut skip = false;
     for line in text.lines() {
         let mut it = line.split_whitespace();
         match it.next() {
+            Some("o" | "g") => skip = it.next().is_some_and(|name| cad.skip_objects.iter().any(|s| s == name)),
+            Some("f") if skip => {}
             Some("v") => {
                 let v: Vec<f64> = it.take(3).map(|s| s.parse::<f64>()).collect::<Result<_, _>>()?;
                 if v.len() != 3 {

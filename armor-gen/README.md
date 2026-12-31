@@ -19,6 +19,7 @@ ported from v8 (`blender/render_armor.py`).
 | `scripts/overlay.py` | Label overlays for spot checks |
 | `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
 | `config/armor_v5.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
+| `config/armor_old.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor_v5.toml`: see [Old panels](#old-panels-beside-led-ones) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
 | `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
 | `realtest/` | Builds the real test frames from RoboMaster's official clips |
@@ -75,6 +76,23 @@ label out of TL/TR/BR/BL panel order, any panel kind no class shows, or any blan
   0.135 / 0.1258 so the bars sit where v8 placed them on the CAD.
 - Sentry armor mounts: `sim/urdf/sentry_v2/sentry_v2.urdf` `armor_N` joints
   (`ARMOR_SIM=... cargo test` compares them).
+
+## Old panels beside LED ones
+
+One model can read both kinds if both are labelled with the same panel size,
+since the robot's PnP takes one.
+
+- `config/armor_old.toml` starts from `armor_v5.toml` (`base`), drops the LED
+  parts (`remove`) and adds the old panel. Class ids match: the old 2 shares its
+  slot with the LED 4, the old sentry with the LED 7.
+- The lit part of each bar is centred on ±67.5 mm. In the AM02 CAD the plate
+  covers the inner 5 mm of the bars, so bars centred there would look 5 mm too
+  far apart.
+- `render_armor.py --truth-only --corners bars` relabels rendered LED images:
+  same classes and boxes, corners at ±67.5 × ±27.5 mm in the LED plane. Check
+  such a set with `check --bar-corners`.
+- With 0.7 px of corner noise at 2 to 5 m, these corners cost LED panels 0 to
+  30% more yaw error and 20 to 55% more range error than their own.
 
 ## New face: drop in PNGs and update the TOML
 

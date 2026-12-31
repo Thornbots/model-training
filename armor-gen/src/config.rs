@@ -42,6 +42,19 @@ pub struct Geometry {
     /// 2027 LED panel: replaces the plate, face images and light bars.
     #[serde(default)]
     pub led_panel: Option<LedPanel>,
+    /// Pre-2027 panel with measured bar colours, recorded like LED panels.
+    #[serde(default)]
+    pub sticker_panel: Option<StickerPanel>,
+    /// Front of the light bars above the plate; their depth if absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_bar_front_m: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StickerPanel {
+    /// Range of the bars' brightness on screen, 1 = full scale, log-uniform per material and scene.
+    pub bar_strength: [f64; 2],
 }
 
 /// LED dot grid behind a recessed window. The panel origin is the window centre;
@@ -100,6 +113,9 @@ pub struct FrameCad {
     pub offset_mm: [f64; 3],
     /// Bar spacing the CAD was drawn for; x is scaled to `light_bar_spacing_m`.
     pub fit_bar_spacing_m: f64,
+    /// OBJ objects to leave out, e.g. the CAD's own light bars.
+    #[serde(default)]
+    pub skip_objects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -230,6 +246,9 @@ pub struct Profile {
     /// Overrides the LED face set's `emission_strength`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub led_strength: Option<[f64; 2]>,
+    /// Overrides `geometry.sticker_panel.bar_strength`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_strength: Option<[f64; 2]>,
     /// Extra arguments for the sensor-noise script.
     #[serde(default)]
     pub noise_args: Vec<String>,
@@ -259,10 +278,46 @@ fn expand(raw: &str, base: &Path) -> Result<PathBuf> {
     Ok(if p.is_absolute() { p } else { base.join(p) })
 }
 
+/// Read a TOML file. `base = "other.toml"` starts from that file, drops the dotted keys in `remove`, then
+/// merges tables; arrays and values replace the base's.
+pub(crate) fn read_table(path: &Path) -> Result<toml::Table> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut top: toml::Table = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let Some(base) = top.remove("base") else { return Ok(top) };
+    let base = base.as_str().context("base must be a file name")?;
+    let mut out = read_table(&path.parent().unwrap_or(Path::new(".")).join(base))?;
+    let remove: Vec<String> = top.remove("remove").map(toml::Value::try_into).transpose()?.unwrap_or_default();
+    for key in &remove {
+        let (parents, last) = key.rsplit_once('.').unwrap_or(("", key));
+        let mut at = &mut out;
+        for k in parents.split('.').filter(|k| !k.is_empty()) {
+            at = at
+                .get_mut(k)
+                .and_then(toml::Value::as_table_mut)
+                .with_context(|| format!("remove: no table {k}"))?;
+        }
+        at.remove(last).with_context(|| format!("remove: {key} is not in {base}"))?;
+    }
+    merge(&mut out, top);
+    Ok(out)
+}
+
+fn merge(into: &mut toml::Table, from: toml::Table) {
+    for (k, v) in from {
+        match (into.get_mut(&k), v) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => merge(a, b),
+            (_, v) => {
+                into.insert(k, v);
+            }
+        }
+    }
+}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut cfg: Config = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let mut cfg: Config = toml::Value::Table(read_table(path)?)
+            .try_into()
+            .with_context(|| format!("parsing {}", path.display()))?;
         cfg.base_dir = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
         cfg.validate()?;
         Ok(cfg)
@@ -288,6 +343,9 @@ impl Config {
             if !(v > 0.0 && v < 1.0) {
                 bail!("geometry.{name} must be in (0, 1) m, got {v}");
             }
+        }
+        if g.sticker_panel.is_some() && (g.led_panel.is_some() || self.face_sets.values().any(|f| f.style != "printed")) {
+            bail!("geometry.sticker_panel needs printed faces and no led_panel");
         }
         if let Some(led) = &g.led_panel {
             let (w, h) = (
@@ -396,6 +454,22 @@ impl Config {
             .or_else(|| fs.images.get(&class.robot))
             .map(String::as_str)
             .with_context(|| format!("face set {set} has no image for {} / {}", class.name, class.robot))
+    }
+
+    /// What a class's panel shows, per class id, for panels the renderer records; empty for others.
+    pub fn patterns(&self) -> Result<Vec<String>> {
+        let mut classes: Vec<_> = self.classes.iter().collect();
+        classes.sort_by_key(|c| c.id);
+        if let Some((set, _)) = self.face_sets.iter().find(|(_, s)| s.style == "led") {
+            return classes.iter().map(|c| self.face_name(set, c).map(String::from)).collect();
+        }
+        if self.geometry.sticker_panel.is_none() {
+            return Ok(vec![]);
+        }
+        Ok(classes
+            .iter()
+            .map(|c| c.name.rsplit('_').next().unwrap_or(&c.name).to_string())
+            .collect())
     }
 
     /// Face image path for a class in a printed or emissive face set.

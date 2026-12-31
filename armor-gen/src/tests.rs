@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::build;
-use crate::check::{check_pair, Rules, Summary};
-use crate::config::Config;
+use crate::check::{check_pair, Rules, Summary, OLD_BARS_M};
+use crate::config::{read_table, Config};
 use crate::geometry::*;
 use crate::mesh;
 use crate::render::plan_chunks;
@@ -415,6 +415,7 @@ fn frame_cad_remap_and_fit() {
         axes: ["z".into(), "y".into(), "x".into()],
         offset_mm: [45.0, -66.0, 7.907],
         fit_bar_spacing_m: 0.1258,
+        skip_objects: vec![],
     };
     let m = mesh::load_frame_cad(&d.join("a.obj"), &cad, &cfg.geometry).unwrap();
     let (lo, hi) = m.bounds();
@@ -495,4 +496,33 @@ fn gate_profile_is_the_same_for_every_face() {
     assert_eq!(json(&old), json(&new));
     let split = |c: &Config| c.splits.iter().find(|s| s.name == "gate").map(|s| (s.count, s.seed)).unwrap();
     assert_eq!(split(&old), split(&new));
+}
+
+#[test]
+fn old_panel_config_builds_on_the_led_one() {
+    let root = tmp("old");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    for f in ["armor_v5.toml", "armor_old.toml"] {
+        let text = std::fs::read_to_string(dir.join(f)).unwrap();
+        std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
+    }
+    let (led, old) = (led_config(), Config::load(&root.join("armor_old.toml")).unwrap());
+    let g = &old.geometry;
+    assert!(g.led_panel.is_none() && g.sticker_panel.is_some());
+    // The robot takes one panel size, so old bars and relabelled LED panels must agree.
+    assert_eq!((g.light_bar_spacing_m, g.light_bar_length_m), OLD_BARS_M);
+    assert_eq!(old.patterns().unwrap(), ["1", "2", "3", "sentry", "1", "2", "3", "sentry"]);
+    let ids = |c: &Config| c.classes.iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(&led), ids(&old));
+}
+
+#[test]
+fn an_overlay_cannot_remove_what_its_base_lacks() {
+    let root = tmp("overlay");
+    std::fs::write(root.join("a.toml"), "x = 1\n[t]\ny = 2\nz = [1, 2]\n").unwrap();
+    std::fs::write(root.join("b.toml"), "base = \"a.toml\"\nremove = [\"t.y\"]\n[t]\nz = [3]\n").unwrap();
+    std::fs::write(root.join("c.toml"), "base = \"a.toml\"\nremove = [\"t.w\"]\n").unwrap();
+    let got = read_table(&root.join("b.toml")).unwrap();
+    assert_eq!(got, toml::from_str::<toml::Table>("x = 1\n[t]\nz = [3]\n").unwrap());
+    assert!(read_table(&root.join("c.toml")).is_err());
 }
