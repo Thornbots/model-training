@@ -93,7 +93,9 @@ since the robot's PnP takes one.
   and AgX is off because it fades bright bars to white.
 - `render_armor.py --truth-only --corners bars` relabels rendered LED images:
   same classes and boxes, corners at ±67.5 × ±27.5 mm in the LED plane. Check
-  such a set with `check --bar-corners`.
+  such a set with `check --bar-corners`. If the real bars measure differently,
+  give both the size in metres: `--bar-size 0.1309 0.0596` and
+  `check DIR --bar-corners 0.1309 0.0596`.
 - With 0.7 px of corner noise at 2 to 5 m, these corners cost LED panels 0 to
   30% more yaw error and 20 to 55% more range error than their own.
 

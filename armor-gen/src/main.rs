@@ -46,9 +46,9 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long, default_value_t = 0.5)]
         tolerance_px: f64,
-        /// The set was labelled with `--corners bars`: expect old light-bar corners on LED panels.
-        #[arg(long)]
-        bar_corners: bool,
+        /// The set was labelled with `--corners bars`: old light-bar spacing and length in metres [default: 0.135 0.055].
+        #[arg(long, num_args = 0..=2, value_names = ["SPACING", "LENGTH"])]
+        bar_corners: Option<Vec<f64>>,
     },
 }
 
@@ -99,8 +99,12 @@ fn main() -> Result<()> {
             bar_corners,
         } => {
             let mut rules = check::Rules::new(&cfg, tolerance_px)?;
-            if bar_corners {
-                (rules.spacing_m, rules.length_m) = check::OLD_BARS_M;
+            if let Some(size) = bar_corners {
+                (rules.spacing_m, rules.length_m) = match size[..] {
+                    [] => check::OLD_BARS_M,
+                    [spacing, length] => (spacing, length),
+                    _ => bail!("--bar-corners takes a spacing and a length, or nothing"),
+                };
             }
             let s = check::run(&dir, &rules)?;
             println!(

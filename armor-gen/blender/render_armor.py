@@ -27,6 +27,7 @@ p.add_argument('--out', type=Path, help='split output directory')
 p.add_argument('--device', help='OPTIX, CUDA, HIP, METAL or CPU')
 p.add_argument('--sim', type=Path)
 p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
+p.add_argument('--bar-size', type=float, nargs=2, default=(0.135, 0.055), metavar=('SPACING', 'LENGTH'), help='old light bars in metres, for --corners bars')
 p.add_argument('--corners', choices=('native', 'bars'), default='native', help="bars: label LED panels where an old panel's light bar ends would be; needs --truth-only")
 p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
@@ -1097,7 +1098,7 @@ def add_left_out(pending, labels, truth, img_w, img_h):
 def bar_corners(labels, truth, img_w, img_h):
     """Move each LED panel's corners to where an old panel's bar ends would be: same centre, same plane."""
     depsgraph = depsgraph_now()
-    x, y = 0.135 / 2, 0.055 / 2
+    x, y = (v / 2 for v in cli.bar_size)
     out = []
     for line, entry in zip(labels, truth):
         panel = next(q[0] for q in led_panels if labelled(q[0], [entry]))
