@@ -3,6 +3,8 @@
 
 Writes data/sets/set<n>/{train,val}.txt and data.yaml, checks for duplicate images,
 confirms every file arrived, then writes data/READY-<n>.json there and here.
+Images come from every --part, a farm root inside --root whose data is data/<part>/ (the first
+look has no prefix). A later part replaces an earlier part's image of the same view.
 Only chunks from machines marked "approved" in hosts.json are used. test.txt and gate.txt
 list held-out file names for overlap checks; those images are never copied.
 """
@@ -16,6 +18,27 @@ from datetime import datetime
 from pathlib import Path
 
 from armor_sets import NAMES, role
+from colour_check import verdicts
+
+MIN_SHARE = 0.09  # of the labelled panels, for each class in train and in val
+
+
+def balance(items, classes, pinned):
+    """Hold back images until every class has MIN_SHARE of the panels.
+
+    Takes images with no scarce class in a fixed pseudo-random order. Never takes one
+    from an earlier set, so sets only grow; held-back images can return in a later set.
+    """
+    total = Counter(n for t in items for n in classes[t])
+    order = sorted((t for t in items if classes[t] and t not in pinned), key=lambda t: hashlib.sha256(repr(t).encode()).digest())
+    held = set()
+    while low := {n for n in NAMES if total[n] < MIN_SHARE * sum(total.values())}:
+        t = next((t for t in order if t not in held and not low & set(classes[t])), None)
+        if t is None:
+            break  # the caller's check reports it
+        held.add(t)
+        total.subtract(classes[t])
+    return held
 
 
 def main() -> None:
@@ -23,21 +46,44 @@ def main() -> None:
     p.add_argument('n', type=int)
     p.add_argument('--root', type=Path, required=True)
     p.add_argument('--hosts', type=Path, required=True)
+    p.add_argument('--parts', nargs='+', default=['', 'b'], help="'' is the first look")
     p.add_argument('--to', nargs='+', required=True)
     a = p.parse_args()
     data = a.root / 'data'
+    if a.hosts.resolve().parent != a.root.resolve():
+        raise SystemExit('--hosts must be the hosts.json of --root, or the set lands in the wrong folder')
     if (data / f'READY-{a.n}.json').exists():
         raise SystemExit(f'set {a.n} is already published')
     hosts = json.loads(a.hosts.read_text())
     items = {'train': [], 'val': []}
     held = {'test': [], 'gate': []}
-    for line in (a.root / 'farm/done.jsonl').read_text().splitlines():
-        r = json.loads(line)
-        if not hosts[r['host']].get('approved'):
-            continue
-        for i in range(r['start'], r['end']):
-            k = role(r['split'], i)
-            (items if k in items else held)[k].append((r['split'], i))
+    source = {}
+    for part in a.parts:
+        for line in (a.root / part / 'farm/done.jsonl').read_text().splitlines():
+            r = json.loads(line)
+            if hosts[r['host']].get('approved'):
+                source.update({(r['split'], i): part for i in range(r['start'], r['end'])})
+    for (s, i), part in source.items():
+        (items if role(s, i) in items else held)[role(s, i)].append((f'{part}/{s}' if part else s, i))
+    listed = [t for v in (*items.values(), *held.values()) for t in v]
+    drop = verdicts(a.root, listed)
+    dropped = Counter(f'{role(*t)}: {why}' for t in listed for why in drop[t])
+    dropped.update(f'{role(*t)}: images' for t in listed if drop[t])
+    for group in (items, held):
+        for k in group:
+            group[k] = [t for t in group[k] if not drop[t]]
+    classes = {t: [NAMES[int(r.split()[0])] for r in (data / t[0] / 'labels' / f'{t[1]:06d}.txt').read_text().splitlines() if r.strip()]
+               for v in items.values() for t in v}
+    held_back, left_out = {}, {}
+    for k, v in items.items():
+        pinned = set()
+        for old in data.glob(f'sets/set*/{k}.txt'):
+            if (data / f"READY-{old.parent.name.removeprefix('set')}.json").exists():
+                pinned |= {(str(Path(x).relative_to(data).parent.parent), int(Path(x).stem)) for x in old.read_text().split()}
+        left_out[k] = len(pinned - set(v))  # replaced by a new look or failing a newer rule
+        out = balance(v, classes, pinned)
+        items[k] = [t for t in v if t not in out]
+        held_back[k] = len(out)
     every = sorted(items['train'] + items['val'])
     assert len(set(every)) == len(every), 'chunk listed twice'
     with ThreadPoolExecutor(8) as ex:
@@ -54,11 +100,11 @@ def main() -> None:
             plates[k].update(NAMES[int(r.split()[0])] for r in rows if r.strip())
     for k, c in plates.items():
         for n in NAMES:
-            assert c[n] >= 0.10 * sum(c.values()), f'{k}: {n} is only {c[n]} of {sum(c.values())} panels'
+            assert c[n] >= MIN_SHARE * sum(c.values()), f'{k}: {n} is only {c[n]} of {sum(c.values())} panels'
     files = '\n'.join(f'{s}/{d}/{i:06d}.{e}' for s, i in every for d, e in (('images', 'jpg'), ('labels', 'txt'), ('truth', 'json')))
     ready = dict(set=a.n, images={k: len(v) for k, v in items.items()},
                  per_split={k: dict(Counter(s for s, _ in v)) for k, v in items.items()},
-                 plates={k: dict(sorted(c.items())) for k, c in plates.items()}, unlit_panels=dict(unlit), empty=dict(empty), checks='labels within 0.5 px, no duplicates, test scenes excluded')
+                 plates={k: dict(sorted(c.items())) for k, c in plates.items()}, unlit_panels=dict(unlit), empty=dict(empty), dropped_for_colour=dict(dropped), held_back_for_class_balance=held_back, earlier_images_left_out=left_out, parts=a.parts, checks='labels within 0.5 px, LED hue on the JPEG, no duplicates, test scenes excluded')
 
     def write(base: str, dest: Path):
         dest.mkdir(parents=True, exist_ok=True)

@@ -198,7 +198,7 @@ chunk_size = 100
 workers = 4
 threads_per_worker = 3
 face_mix = { led = 1.0 }
-noise_args = ["--wb", "0.95", "1.06"]   # LED red must not drift to amber
+noise_args = ["--wb", "0.95", "1.06", "--green-max", "1.03"]   # keep red from amber and blue from turquoise
 
 # Profiles: unset knobs keep v8's behaviour (render_v8.py).
 [profiles.std]

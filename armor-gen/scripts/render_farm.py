@@ -2,7 +2,7 @@
 """Spread armor-gen chunks over machines by SSH and merge the checked results here.
 
 hosts.json maps a machine name to {ssh (null = this machine), work, blender, python,
-sim, hdri, device, workers, threads, nice, enabled}. It is re-read while running, so
+sim, hdri, device, workers, threads, nice, enabled} and optionally status_dir. It is re-read while running, so
 machines can join, stop or change worker count. Splits are interleaved: the first
 chunks cover every training split in proportion plus some val, then some gate; the
 open-ended x_* splits follow, and gate and test scenes are never pushed.
@@ -199,7 +199,7 @@ class Farm:
                      + ('; stopped after failures' if self.fail[n] >= 4 else ''))
             text = shlex.quote(json.dumps(s))
             try:
-                self.sh(h, f"cd {h['work']} && echo {text} > .status.tmp && mv .status.tmp status.json", timeout=20)
+                self.sh(h, f"cd {h.get('status_dir', h['work'])} && echo {text} > .status.tmp && mv .status.tmp status.json", timeout=20)
             except Exception as e:
                 self.log('status failed', n, str(e)[-150:])
         self.log(f'progress {self.images()}/{total}, {rate:.2f} img/s')

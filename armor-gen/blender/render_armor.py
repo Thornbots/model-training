@@ -342,8 +342,11 @@ for c in M['classes']:
 LED_MM_PER_TEXEL = 0.3
 # Linear RGB. RoboMaster's demo video shows red with orange-yellow cores and azure with
 # cyan cores: the second channel only shows where the first one clips.
+# BLUE_GREEN_MAX is the brightest a blue LED's green may get on the linear display, so
+# overexposed cores stop at azure (about 200 degrees) instead of clipping to turquoise.
+BLUE_GREEN_MAX = 0.42
 LED_COLOURS = (
-    ((0.002, 0.06, 1.0), (0.004, 0.12, 1.0), (0.006, 0.20, 1.0), (0.010, 0.28, 1.0), (0.020, 0.34, 1.0)),
+    ((0.002, 0.06, 1.0), (0.004, 0.12, 1.0), (0.006, 0.20, 1.0)),
     ((1.0, 0.010, 0.004), (1.0, 0.018, 0.005), (1.0, 0.028, 0.008), (1.0, 0.040, 0.012), (1.0, 0.026, 0.022)),
 )
 # Share of AgX scenes; the rest clip per channel ("Standard"), as real cameras do on LEDs.
@@ -380,6 +383,9 @@ class LedSlot:
             out += (gy * (d['amp'] * frac * s0 * s0 / (vx * vy))[:, None]).T @ gx
         px = np.ones((self.ny, self.nx, 4), np.float32)
         px[..., :3] = out[..., None] * np.array(d['colour'], np.float32)
+        view = s.view_settings
+        if d['colour'][2] == 1.0 and view.view_transform == 'Standard':
+            px[..., 1] = np.minimum(px[..., 1], BLUE_GREEN_MAX / 2.0 ** view.exposure)
         self.img.pixels.foreach_set(px.ravel())
         self.img.update()
 

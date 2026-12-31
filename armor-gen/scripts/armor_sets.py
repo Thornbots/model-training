@@ -24,11 +24,12 @@ TEST_SCENES = _test_scenes()
 
 
 def is_test(split: str, index: int) -> bool:
-    return index // VPS in TEST_SCENES.get(split, ())
+    return index // VPS in TEST_SCENES.get(split.rpartition('/')[2], ())
 
 
 def role(split: str, index: int) -> str:
-    """train, val, test, gate or special."""
+    """train, val, test, gate or special. A split may have a folder prefix ("b/std")."""
+    split = split.rpartition('/')[2]
     if split in BASE_TRAIN:
         return 'test' if is_test(split, index) else 'train'
     return 'train' if split.startswith('x_') else split

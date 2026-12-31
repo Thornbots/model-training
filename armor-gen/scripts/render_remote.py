@@ -78,9 +78,10 @@ def main() -> None:
         left = max(0, (end_at - now()).total_seconds())
         s = dict(machine=a.host, role='render', stage='render', done=n[0], total=round(n[0] * (1 + left / max(1, time.time() - t0))) or 1,
                  unit='images', run='armor-v5', started=started, updated=now().isoformat(timespec='seconds'), note=f'{a.split} from the tail, uploads to {a.hub}')
-        tmp = work / '.status.tmp'
+        status = Path(h.get('status_dir', work))
+        tmp = status / '.status.tmp'
         tmp.write_text(json.dumps(s))
-        os.replace(tmp, work / 'status.json')
+        os.replace(tmp, status / 'status.json')
         time.sleep(30)
 
 

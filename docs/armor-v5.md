@@ -23,7 +23,7 @@ Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor
 - **Dots:** the window's emission is a texture redrawn for each view, already blurred to that view's pixel size. Dots
   show up close and merge into strokes far away without needing more samples.
 - **Colour:** most scenes clip each colour channel, as the official video does: red with orange-yellow cores, azure with
-  cyan cores.
+  lighter azure cores. A blue LED's green is capped so that overexposed cores do not turn turquoise.
 - **LED scanning** at the 3 ms exposure is a guess: 35% of robots get partly dimmed rows or columns.
 - **Only what the field shows:** 1, 3, 4, 7 and unlit panels. Base, outpost and border-only panels are rejected by
   the build and the checker.
@@ -34,3 +34,9 @@ Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor
 `armor_sets.py` fixes the test scenes by seed before rendering, so a set published from part of the data cannot leak
 them. The `x_*` splits are open-ended extras: far panels, turned panels, and look-alike numbers under strong light.
 The gate profile is identical to v4's.
+
+`colour_check.py` measures the final JPEGs, and `publish_set.py` leaves out an image from any split if a labelled panel:
+
+- has a median hue outside 195 to 235° (blue) or -22 to 22° (red), when at least 12 px wide;
+- is blue, at least 12 px wide, and has more than 10% green-cyan lit pixels;
+- shows no team colour inside its own corners, at any size.
