@@ -53,6 +53,18 @@ The gate profile is identical to v4's.
 - is blue, at least 12 px wide, and has more than 10% green-cyan lit pixels;
 - shows no team colour inside its own corners, at any size.
 
+## Training
+
+The scripts in `armor-gen/train/` run on each training machine from `~/scratch/armor-v5/train/`, next to a copy of
+`synthetic-v8/aug_v9.py`. `start.sh` copies them from the same folder on the controlling machine and starts a run there.
+
+- `train_v5.py` trains one stage. Each stage starts from an epoch of the one before and moves to a larger published set.
+  Recipe A starts from the v3 armor weights with strong camera augmentation. Recipe B starts from stock yolo26s-pose, with
+  light augmentation and a tighter keypoint loss.
+- `val_report.py` scores each epoch by distance, angle, class and colour. `check_data.py` checks a published set first.
+- `launch.sh` detaches the run, and `watch.sh` exits at the first event worth a look, such as a crash or low disk space.
+- Checkpoint files count from 0, but `results.csv` counts from 1: `epoch6.pt` is epoch 7.
+
 ## Choosing a model
 
 - `export_onnx.py` writes the static ONNX. Use it instead of a plain export, which can write the raw head without an error.
