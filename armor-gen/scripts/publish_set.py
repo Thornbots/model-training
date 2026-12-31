@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish an immutable training set from the merged chunks to the training machines.
 
-Writes data/sets/set<n>/{train,val,val-hard,val-objects}.txt and data.yaml (the last two only once complete, then fixed), checks for duplicate images,
+Writes data/sets/set<n>/{train,val,val-hard,val-objects,val-objects-bright}.txt and data.yaml (the last three only once complete, then fixed), checks for duplicate images,
 confirms every file arrived, then writes data/READY-<n>.json there and here.
 Images come from every --part, a farm root inside --root whose data is data/<part>/ (the first
 look has no prefix). A later part replaces an earlier part's image of the same view.
@@ -20,7 +20,7 @@ from pathlib import Path
 from armor_sets import NAMES, role
 from colour_check import verdicts
 
-EXTRA_VAL = {'val_hard': 800, 'val_objects': 200}  # rendered images of each complete extra validation split
+EXTRA_VAL = {'val_hard': 800, 'val_objects': 200, 'val_objects_bright': 60}  # rendered images of each complete extra validation split
 MIN_SHARE = 0.09  # of the labelled panels, for each class in train and in val
 
 

@@ -23,7 +23,8 @@ def motion_kernel(k: int, angle_deg: float) -> np.ndarray:
     return ker / s if s > 1e-6 else np.eye(k, dtype=np.float32) / k
 
 
-def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] = (0.90, 1.12), green_max: float = 0.0) -> None:
+def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] = (0.90, 1.12), green_max: float = 0.0,
+            gain_range: tuple[float, float] = (0.86, 1.14)) -> None:
     rng = np.random.default_rng(seed * 100000 + int(path.stem))
     image = cv2.imread(str(path))
     if image is None:
@@ -54,7 +55,7 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
     if green_max:  # BGR: keep blue LEDs from turning turquoise
         wb[..., 1] = np.minimum(wb[..., 1], green_max * wb[..., 0])
     gamma = float(rng.uniform(0.90, 1.18))
-    gain = float(rng.uniform(0.86, 1.14))
+    gain = float(rng.uniform(*gain_range))
     image = 255.0 * np.power(np.clip(image / 255.0, 0.0, 1.0), gamma) * wb * gain
 
     if rng.random() < 0.45:
@@ -86,12 +87,13 @@ def main() -> None:
     p.add_argument('--blur-p', type=float, default=0.24, help='probability of Gaussian or motion blur (v8: 0.24)')
     p.add_argument('--wb', type=float, nargs=2, default=(0.90, 1.12), help='per-channel white-balance gain range')
     p.add_argument('--green-max', type=float, default=0.0, help='largest green gain relative to blue (0: no limit)')
+    p.add_argument('--gain', type=float, nargs=2, default=(0.86, 1.14), help='overall gain range, applied after clipping')
     p.add_argument('--workers', type=int, default=os.cpu_count() or 4)
     a = p.parse_args()
     cv2.setNumThreads(1)
     paths = sorted((a.dataset / 'images').glob('*.jpg'))
     with ProcessPoolExecutor(max_workers=a.workers) as pool:
-        list(pool.map(_job, [(pt, a.seed, a.blur_p, tuple(a.wb), a.green_max) for pt in paths], chunksize=32))
+        list(pool.map(_job, [(pt, a.seed, a.blur_p, tuple(a.wb), a.green_max, tuple(a.gain)) for pt in paths], chunksize=32))
     print(f'[sensor_noise] {a.dataset.name}: {len(paths)} images')
 
 

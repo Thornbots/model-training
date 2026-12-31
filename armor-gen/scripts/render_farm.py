@@ -53,12 +53,12 @@ def chunk_order(splits, size, first_train, first_val, first_gate):
     k = min(len(left), len(more))
     mixed = interleave([more, left[:k]])
     evals = interleave([per['val'][v:], per['gate'][g:]])
-    tests = per.get('val_hard', []) + per.get('gate_hard', []) + per.get('val_objects', [])
+    tests = per.get('val_hard', []) + per.get('gate_hard', []) + per.get('val_objects', []) + per.get('val_objects_bright', [])
     cut = min(len(mixed), 10000 // size - len(evals))
     return head + interleave([mixed[:cut], evals]) + mixed[cut:] + left[k:] + tests
 
 
-FIRST = ('val_objects', 'x_objects')  # small splits rendered before anything else
+FIRST = ('val_objects', 'x_objects', 'val_objects_bright', 'x_objects_bright', 'x_fours')  # small splits rendered before anything else
 CATCH_UP = 0.8  # x_match_hard's share of new chunks while it is below its overall share
 
 

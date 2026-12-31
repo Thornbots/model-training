@@ -221,6 +221,12 @@ pub struct Profile {
     /// Plain coloured venue objects on shelves, tables and stacks; lit robots in half the scenes.
     #[serde(default)]
     pub objects: bool,
+    /// Objects views with 7 to 36% of the frame at full white.
+    #[serde(default)]
+    pub overexposed: bool,
+    /// Class ids shown by the main robot in three of four scenes, to even out the class shares.
+    #[serde(default)]
+    pub favour_classes: Vec<u32>,
     /// Overrides the LED face set's `emission_strength`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub led_strength: Option<[f64; 2]>,

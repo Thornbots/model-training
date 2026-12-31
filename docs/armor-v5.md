@@ -36,6 +36,10 @@ Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor
 - **Objects** (`x_objects`, with held-out `val_objects`): plain red, pink-red, blue, teal and cyan bins, crates, cloths and
   labelled equipment cases on floors, shelves, tables and stacks. Lit robots in every second scene. Score `val_objects` as
   false detections per image. Truth files list the visible coloured objects with their width.
+  `x_objects_bright` and `val_objects_bright` show them in blown-out white rooms: a small preview render sets the light so
+  that roughly 5 to 40% of the frame is full white.
+- **More 4s** (`x_fours`): the standard profile with blue 4 or red 4 as the main robot in three of four scenes, because
+  match-hard shows fewer of them.
 
 ## Data
 

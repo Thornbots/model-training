@@ -76,6 +76,8 @@ LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
+OVEREXPOSED = PROFILE.get('overexposed', False)
+FAVOUR = PROFILE.get('favour_classes') or []
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
 PITCH_J = RIG_PITCH if RIG_PITCH is not None else 0.28
 ROLL_J = 0.18 * PITCH_J / 0.28
@@ -1365,6 +1367,9 @@ if OBJECTS:
     case_mats = [material(f'obj-case-{i}', c, roughness=r) for i, (c, r) in enumerate((((0.012, 0.012, 0.014), 0.5), ((0.03, 0.03, 0.035), 0.7), ((0.015, 0.02, 0.035), 0.4)))]
     alu_mat = material('obj-aluminium', (0.70, 0.71, 0.73), roughness=0.32, metallic=0.9)
     card_mat, ink_mat = material('obj-card', (0.82, 0.82, 0.80), roughness=0.7), material('obj-ink', (0.02, 0.02, 0.02), roughness=0.7)
+if OVEREXPOSED:  # white rooms: walls and floor clip before the coloured objects do
+    wall_mats[:] = [textured_material(f'white-wall-{i}', (v, v, v * 0.98), (v + 0.05, v + 0.05, v + 0.03), 5, roughness=0.7) for i, v in enumerate((0.72, 0.78, 0.84))]
+    floor_mats[:] = [textured_material(f'white-floor-{i}', (v, v, v), (v + 0.06, v + 0.06, v + 0.05), 8, roughness=r) for i, (v, r) in enumerate(((0.45, 0.6), (0.60, 0.4), (0.72, 0.5), (0.80, 0.7)))]
 OBJ_LETTERS = 'ABCDGHKMNPRUVWXY'  # nothing that reads as 1, 3, 4 or 7
 
 
@@ -1689,7 +1694,7 @@ def object_view(rng, pending, img_w, img_h, room):
     hfov = rng.uniform(66.5, 71.5)
     cam.data.lens = 36 / (2 * math.tan(math.radians(hfov / 2)))
     lit = any(q[5] for q in pending)
-    if rng.random() < 0.55:  # overexposed: flat colours look as if they glow
+    if not OVEREXPOSED and rng.random() < 0.55:  # overexposed: flat colours look as if they glow
         s.view_settings.exposure += rng.uniform(0.4, 1.0) if lit else rng.uniform(0.7, 2.3)
     graph = depsgraph_now()
     for attempt in range(150):
@@ -1718,8 +1723,42 @@ def object_view(rng, pending, img_w, img_h, room):
         readable = shown and max(panel_width_px(q, img_w, img_h) for q in shown) >= MATCH_FRONT_PX
         if edge_on or any(covered_share(q, graph) > 0.55 for q in shown) or (lit and attempt < 120 and not readable):
             continue
-        return labels, truth, hfov, dict(seen=seen, exposure=round(s.view_settings.exposure, 2), attempts=attempt + 1)
+        white = overexpose(rng, lit) if OVEREXPOSED else None
+        return labels, truth, hfov, dict(seen=seen, white_target=white, exposure=round(s.view_settings.exposure, 2), attempts=attempt + 1)
     raise RuntimeError('objects: no usable view in 150 tries')
+
+
+def overexpose(rng, lit):
+    """Set exposure and light so that 7 to 36% of the frame is full white, measured on a small linear preview."""
+    lamps = [o for o in bpy.data.objects if o.type == 'LIGHT']
+    for o in lamps:
+        o['base_energy'] = o.get('base_energy', o.data.energy)
+        o.data.energy = o['base_energy']
+    glow = background.inputs['Strength']
+    glow.default_value = objs['background']
+    share, image, r = rng.uniform(0.07, 0.36), s.render.image_settings, s.render
+    kept = r.resolution_percentage, r.filepath, image.file_format, s.cycles.samples
+    r.resolution_percentage, r.filepath, image.file_format, s.cycles.samples = 15, str(a.output / f'preview-{index}.exr'), 'OPEN_EXR', 4
+    bpy.ops.render.render(write_still=True)
+    small = bpy.data.images.load(r.filepath)
+    light = np.array(small.pixels[:]).reshape(-1, small.channels)[:, :3].min(axis=1)
+    while True:  # an even wall clips all at once: aim lower until at most 40% ends up near white
+        level = float(np.percentile(light, 100 * (1 - share)))
+        if share < 0.06 or (light >= 0.76 * level).mean() <= 0.42:
+            break
+        share -= 0.02
+    level = max(level, float(np.percentile(light, 58)) / 0.76)
+    bpy.data.images.remove(small)
+    Path(r.filepath).unlink()
+    r.resolution_percentage, r.filepath, image.file_format, s.cycles.samples = kept
+    need = math.log2(1.05 / max(level, 1e-3))
+    # Lit panels were approved up to about +1 EV; the rest comes from brighter lights.
+    s.view_settings.exposure = min(need, rng.uniform(0.2, 1.0) if lit else rng.uniform(0.5, 2.5))
+    gain = 2 ** (need - s.view_settings.exposure)
+    for o in lamps:
+        o.data.energy *= gain
+    glow.default_value *= gain
+    return round(share, 3)
 
 
 vps = max(1, a.views_per_scene)
@@ -1748,7 +1787,7 @@ for index in range(a.start_index, end_index):
 
         led_panels.clear()
         robot_leds.clear()
-        use_agx = rng.random() < AGX_P
+        use_agx = rng.random() < AGX_P and not OVEREXPOSED  # AgX fades bright colours
         s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
 
         img_w, img_h = rng.choices(RES_CHOICES, RES_WEIGHTS)[0]
@@ -2073,6 +2112,8 @@ for index in range(a.start_index, end_index):
             for j in range(count):
                 idx8 = (scene_cls_base + j * 5) % 8
                 cls = ((idx8 // 2) % 4) + 4 * (idx8 % 2)
+                if FAVOUR and j == 0 and scene_idx % 4:  # main robot of three scenes in four
+                    cls = FAVOUR[(scene_idx + scene_idx // 4) % len(FAVOUR)]
                 if CONFUSABLE and j:
                     # Partner of the main target's number: 1 <-> 7, 4 <-> 3.
                     main = pending[0][1]
@@ -2213,6 +2254,7 @@ for index in range(a.start_index, end_index):
                      rotation=(0, rng.uniform(-0.3, 0.3), rng.uniform(-1, 1)))
 
         if OBJECTS:
+            objs['background'] = bg_strength
             pending = object_scene(random.Random(f'{a.seed}-{scene_idx}-objects'), scene_idx, (room_half_x, room_back_y) if scene_type == 2 else None)
 
         scene_state = {

@@ -256,6 +256,24 @@ bright = true
 objects = true
 led_strength = [30.0, 260.0]
 
+# The same objects in rooms blown out to white. White balance and gain stay near 1, so white stays white.
+[profiles.x_objects_bright]
+bright = true
+objects = true
+overexposed = true
+led_strength = [30.0, 260.0]
+noise_args = ["--wb", "1.0", "1.0", "--gain", "1.0", "1.04"]
+[profiles.objects_bright_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+overexposed = true
+led_strength = [30.0, 260.0]
+noise_args = ["--wb", "1.0", "1.0", "--gain", "1.0", "1.04"]
+[profiles.x_fours]               # std with more blue 4 and red 4, which match-hard shows less
+favour_classes = [1, 5]
+
 # Release gate: held-out HDRIs and scenes, deliberately harder than training.
 # Keep these values fixed so every face is gated on the same test.
 [profiles.gate]
@@ -357,3 +375,18 @@ name = "val_objects"
 profile = "objects_heldout"
 count = 200
 seed = 4209
+[[splits]]
+name = "x_objects_bright"
+profile = "x_objects_bright"
+count = 500
+seed = 4210
+[[splits]]
+name = "val_objects_bright"
+profile = "objects_bright_heldout"
+count = 60
+seed = 4211
+[[splits]]
+name = "x_fours"
+profile = "x_fours"
+count = 5000
+seed = 4212
