@@ -187,11 +187,10 @@ def main() -> None:
 
     def on_start(t):
         report['r'] = ValReport(t.data['val'], out, device=t.device)
-        for k in ('hard', 'objects', 'objects-bright'):  # objects: plain coloured things without a number, for false detections per image
-            extra = Path(a.data).with_name(f'val-{k}.txt')
-            if extra.exists():
-                (out / k).mkdir(exist_ok=True)
-                report[k] = ValReport(extra, out / k, device=t.device)
+        for extra in sorted(Path(a.data).parent.glob('val-*.txt')):  # one more report per list, such as val-hard or val-old
+            k = extra.stem.removeprefix('val-')
+            (out / k).mkdir(exist_ok=True)
+            report[k] = ValReport(extra, out / k, device=t.device)
         real = a.root / 'realtest/real-dev/images'  # labelled real frames: scored, never trained on
         if a.stage.isdigit() and real.is_dir():
             (out / 'real').mkdir(exist_ok=True)
@@ -224,9 +223,8 @@ def main() -> None:
             report['n'] = n
             r = report['r'].run(t.ema.ema, n, tick=status.write)
             print('REPORT', json.dumps(r), flush=True)
-            for k in [k for k in report if k in ('hard', 'objects', 'objects-bright', 'real')]:
-                if k in report:
-                    print(k.upper(), json.dumps(report[k].run(t.ema.ema, n, tick=status.write)), flush=True)
+            for k in [k for k in report if k not in ('r', 'n')]:
+                print(k.upper(), json.dumps(report[k].run(t.ema.ema, n, tick=status.write)), flush=True)
             torch.cuda.empty_cache()
         status.write(force=True, done=n, total=t.epochs)
 

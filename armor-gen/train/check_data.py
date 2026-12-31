@@ -1,17 +1,20 @@
-"""check_data.py DATA_YAML: quick independent check of a published set. Reads only train and val images; test and gate by name."""
+"""check_data.py DATA_YAML [WIDTH HEIGHT]: quick independent check of a published set, whose corners span WIDTH x HEIGHT m.
+Reads only train and val images; test and gate by name."""
 import collections, json, random, sys
 from pathlib import Path
 import cv2, numpy as np, yaml
 from val_report import NAMES, load_truth, read_list
+W, H = map(float, sys.argv[2:4]) if len(sys.argv) > 2 else (.10931, .08359)  # default: the LED face's own corners
 y = yaml.safe_load(open(sys.argv[1])); root = Path(y.get('path', '.'))
 P = {s: read_list(root / y[s]) for s in ('train', 'val', 'test') if y.get(s)}
-for n in ('val-hard', 'val-objects', 'val-objects-bright', 'test', 'gate', 'gate-hard'):
-    if (root / f'{n}.txt').exists(): P[n] = read_list(root / f'{n}.txt')
+for f in sorted(root.glob('*.txt')):
+    if f.stem.split('-')[0] in ('val', 'test', 'gate'): P[f.stem] = read_list(f)
 S = {s: {str(p.resolve()) for p in v} for s, v in P.items()}
-bad = [f'{a}&{b} share {len(S[a] & S[b])}' for a in S for b in S if a < b and S[a] & S[b]]
+shared = lambda X: [(a, b, len(X[a] & X[b])) for a in X for b in X if a < b and X[a] & X[b] and not (a == 'val' and b.startswith('val-') and S[b] <= S[a])]  # val may be the sum of its parts
+bad = [f'{a}&{b} share {n}' for a, b, n in shared(S)]
 bad += [f'{s} holds {len(x)} real, smoke or old-panel images' for s in S for x in [[p for p in S[s] if any(w in p.lower() for w in ('real', 'smoke', 'old-panels', 'speed'))]] if x]
-scene = {s: {(p.parent.parent.name, int(p.stem) // 4) for p in v} for s, v in P.items() if all(p.stem.isdigit() for p in v)}
-bad += [f'{a}&{b} share {len(scene[a] & scene[b])} scenes' for a in scene for b in scene if a < b and scene[a] & scene[b]]
+scene = {s: {(p.parts[-4], p.parent.parent.name, int(p.stem) // 4) for p in v} for s, v in P.items() if all(p.stem.isdigit() for p in v)}
+bad += [f'{a}&{b} share {n} scenes' for a, b, n in shared(scene)]
 print({s: len(v) for s, v in P.items()}, 'duplicates', {s: len(v) - len(S[s]) for s, v in P.items()}, 'names', y['names'], 'overlap', bad or 'none')
 def corners(s):
     """Corner order for every image, from the 3D truth: TL TR BR BL is clockwise seen from the front, long side first."""
@@ -34,11 +37,11 @@ def corners(s):
             e = [np.abs(u - q).max() for u in uv]
             if not e or min(e) > 3: other += 1; continue
             c = c3[int(np.argmin(e))]
-            sides += not (abs(np.linalg.norm(c[1] - c[0]) - .10931) < .006 and abs(np.linalg.norm(c[3] - c[0]) - .08359) < .006)
+            sides += not (abs(np.linalg.norm(c[1] - c[0]) - W) < .006 and abs(np.linalg.norm(c[3] - c[0]) - H) < .006)
     print(s, 'corner order over', n, 'fully visible panels,', part, 'partly outside skipped: mirrored', wind, 'rotated 90', sides, 'left column pointing up', flip, 'no truth match', other)
 
 
-for s in [k for k in ('train', 'val', 'val-hard', 'val-objects', 'val-objects-bright') if k in P]:
+for s in [k for k in P if k == 'train' or k.startswith('val')]:
     corners(s)
     c, d, prof, miss, empty, col = collections.Counter(), [], collections.Counter(), 0, 0, []
     smp = random.Random(0).sample(P[s], min(600, len(P[s])))
