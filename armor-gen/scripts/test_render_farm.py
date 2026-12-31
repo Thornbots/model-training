@@ -26,6 +26,12 @@ class Queue(unittest.TestCase):
         self.assertAlmostEqual(sum(c[0] == 'x_match_hard' for c in train) / len(train), 0.4, delta=0.02)
 
 
+    def test_objects_come_first(self):
+        chunks = chunk_order(SPLITS + [dict(name='x_objects', count=2000), dict(name='val_objects', count=200)], 100, 3000, 900, 200)
+        queue = weave_hard(chunks, 0.4)
+        self.assertEqual(sorted(queue), sorted(chunks))
+        self.assertEqual([c[0] for c in queue[:22]], ['val_objects'] * 2 + ['x_objects'] * 20)
+
     def test_hard_catches_up_then_settles(self):
         left = chunk_order(SPLITS, 100, 3000, 900, 200)[150:]
         done = [('x_std', i) for i in range(140)] + [('x_match_hard', 0)]

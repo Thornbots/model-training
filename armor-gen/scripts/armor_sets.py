@@ -28,7 +28,7 @@ def is_test(split: str, index: int) -> bool:
 
 
 def role(split: str, index: int) -> str:
-    """train, val, val_hard, test, gate, gate_hard or special. A split may have a folder prefix ("b/std")."""
+    """train, val, val_hard, val_objects, test, gate or gate_hard. A split may have a folder prefix ("b/std")."""
     split = split.rpartition('/')[2]
     if split in BASE_TRAIN:
         return 'test' if is_test(split, index) else 'train'
@@ -36,4 +36,4 @@ def role(split: str, index: int) -> str:
 
 
 def trainable(split: str, index: int) -> bool:
-    return role(split, index) in ('train', 'val', 'val_hard')
+    return role(split, index) in ('train', 'val', 'val_hard', 'val_objects')

@@ -33,6 +33,9 @@ Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor
   turns, motion blur at real speeds over 3 ms, 20 to 50% cover, bad light, the yellow-white bar above panels, and several
   robots. Truth files record which. About 15% of scenes add flat red and blue objects, unlabelled. Report hard and normal
   scores separately.
+- **Objects** (`x_objects`, with held-out `val_objects`): plain red, pink-red, blue, teal and cyan bins, crates, cloths and
+  labelled equipment cases on floors, shelves, tables and stacks. Lit robots in every second scene. Score `val_objects` as
+  false detections per image. Truth files list the visible coloured objects with their width.
 
 ## Data
 

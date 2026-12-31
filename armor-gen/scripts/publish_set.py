@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish an immutable training set from the merged chunks to the training machines.
 
-Writes data/sets/set<n>/{train,val,val-hard}.txt and data.yaml (val-hard only once complete, then fixed), checks for duplicate images,
+Writes data/sets/set<n>/{train,val,val-hard,val-objects}.txt and data.yaml (the last two only once complete, then fixed), checks for duplicate images,
 confirms every file arrived, then writes data/READY-<n>.json there and here.
 Images come from every --part, a farm root inside --root whose data is data/<part>/ (the first
 look has no prefix). A later part replaces an earlier part's image of the same view.
@@ -20,7 +20,7 @@ from pathlib import Path
 from armor_sets import NAMES, role
 from colour_check import verdicts
 
-VAL_HARD = 800  # rendered images of the complete val-hard split
+EXTRA_VAL = {'val_hard': 800, 'val_objects': 200}  # rendered images of each complete extra validation split
 MIN_SHARE = 0.09  # of the labelled panels, for each class in train and in val
 
 
@@ -56,7 +56,7 @@ def main() -> None:
     if (data / f'READY-{a.n}.json').exists():
         raise SystemExit(f'set {a.n} is already published')
     hosts = json.loads(a.hosts.read_text())
-    items = {'train': [], 'val': [], 'val_hard': []}
+    items = {'train': [], 'val': []} | {k: [] for k in EXTRA_VAL}
     held = {'test': [], 'gate': [], 'gate_hard': []}
     source = {}
     for part in a.parts:
@@ -66,8 +66,10 @@ def main() -> None:
                 source.update({(r['split'], i): part for i in range(r['start'], r['end']) if i not in r.get('dropped', ())})
     for (s, i), part in source.items():
         (items if role(s, i) in items else held)[role(s, i)].append((f'{part}/{s}' if part else s, i))
-    if len(items['val_hard']) < VAL_HARD:
-        items['val_hard'] = []  # never publish a part: its first version stays fixed
+    for k in EXTRA_VAL:
+        got = sum(r['end'] - r['start'] for part in a.parts for r in map(json.loads, (a.root / part / 'farm/done.jsonl').read_text().splitlines()) if r['split'] == k)
+        if got < EXTRA_VAL[k]:
+            items[k] = []  # never publish a part: its first version stays fixed
     listed = [t for v in (*items.values(), *held.values()) for t in v]
     drop = verdicts(a.root, listed)
     dropped = Counter(f'{role(*t)}: {why}' for t in listed for why in drop[t])
@@ -86,7 +88,7 @@ def main() -> None:
                 pinned |= {(str(Path(x).relative_to(data).parent.parent), int(Path(x).stem)) for x in old.read_text().split()}
         left_out[k] = len(pinned - set(v))  # replaced by a new look or failing a newer rule
         fixed = {q for q in pinned if (q[0].split('/')[0] if '/' in q[0] else '') in a.parts}
-        if k == 'val_hard' or (k == 'val' and fixed and '' not in a.parts):
+        if k in EXTRA_VAL or (k == 'val' and fixed and '' not in a.parts):
             # Once published in this look, a validation list never changes again.
             items[k] = sorted(fixed) or v
             held_back[k] = 0
@@ -109,7 +111,7 @@ def main() -> None:
             unlit[k] += len(json.loads((data / s / 'truth' / f'{i:06d}.json').read_text())['unlabelled'])
             plates[k].update(NAMES[int(r.split()[0])] for r in rows if r.strip())
     for k, c in plates.items():
-        for n in NAMES if k != 'val_hard' else ():
+        for n in NAMES if k not in EXTRA_VAL else ():
             assert c[n] >= MIN_SHARE * sum(c.values()), f'{k}: {n} is only {c[n]} of {sum(c.values())} panels'
     files = '\n'.join(f'{s}/{d}/{i:06d}.{e}' for s, i in every for d, e in (('images', 'jpg'), ('labels', 'txt'), ('truth', 'json')))
     ready = dict(set=a.n, images={k: len(v) for k, v in items.items()},
@@ -119,7 +121,7 @@ def main() -> None:
     def write(base: str, dest: Path):
         dest.mkdir(parents=True, exist_ok=True)
         for k, v in (items | held).items():
-            if not v and k.endswith('_hard'):
+            if not v and (k in EXTRA_VAL or k == 'gate_hard'):
                 continue
             (dest / f"{k.replace('_', '-')}.txt").write_text(''.join(f'{base}/{s}/images/{i:06d}.jpg\n' for s, i in sorted(v)))
         d = f'{base}/sets/set{a.n}'

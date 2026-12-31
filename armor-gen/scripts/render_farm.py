@@ -53,16 +53,19 @@ def chunk_order(splits, size, first_train, first_val, first_gate):
     k = min(len(left), len(more))
     mixed = interleave([more, left[:k]])
     evals = interleave([per['val'][v:], per['gate'][g:]])
-    tests = per.get('val_hard', []) + per.get('gate_hard', [])
+    tests = per.get('val_hard', []) + per.get('gate_hard', []) + per.get('val_objects', [])
     cut = min(len(mixed), 10000 // size - len(evals))
     return head + interleave([mixed[:cut], evals]) + mixed[cut:] + left[k:] + tests
 
 
+FIRST = ('val_objects', 'x_objects')  # small splits rendered before anything else
 CATCH_UP = 0.8  # x_match_hard's share of new chunks while it is below its overall share
 
 
 def weave_hard(pending, share, done=()):
     """Put the match-hard test sets early and bring x_match_hard to `share` of all training chunks."""
+    first = [c for n in FIRST for c in pending if c[0] == n]
+    pending = [c for c in pending if c[0] not in FIRST]
     train = [c for c in done if role(c[0], c[1]) in ('train', 'test')]
     n_hard, n_train = sum(c[0] == 'x_match_hard' for c in train), len(train)
     hard = [c for c in pending if c[0] == 'x_match_hard']
@@ -81,7 +84,7 @@ def weave_hard(pending, share, done=()):
         while credit >= 1 and hard:
             out.append(hard.pop(0))
             credit, n_hard, n_train = credit - 1, n_hard + 1, n_train + 1
-    return out + tests + hard
+    return first + out + tests + hard
 
 
 MAX_FAILURES, PAUSE_S = 4, 300  # failures in a row before a machine rests, and for how long

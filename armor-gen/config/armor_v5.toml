@@ -244,6 +244,18 @@ bright = true
 match_hard = true
 led_strength = [30.0, 260.0]
 
+# Plain coloured bins, cloths and labelled cases the first v5 models took for panels.
+[profiles.x_objects]
+bright = true
+objects = true
+led_strength = [30.0, 260.0]
+[profiles.objects_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+led_strength = [30.0, 260.0]
+
 # Release gate: held-out HDRIs and scenes, deliberately harder than training.
 # Keep these values fixed so every face is gated on the same test.
 [profiles.gate]
@@ -335,3 +347,13 @@ name = "gate_hard"
 profile = "match_hard_heldout"
 count = 800
 seed = 4207
+[[splits]]
+name = "x_objects"
+profile = "x_objects"
+count = 2000
+seed = 4208
+[[splits]]
+name = "val_objects"
+profile = "objects_heldout"
+count = 200
+seed = 4209

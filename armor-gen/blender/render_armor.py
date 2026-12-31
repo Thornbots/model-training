@@ -75,6 +75,7 @@ CONFUSABLE = PROFILE.get('confusable', False)
 LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
 MATCH = PROFILE.get('match_hard', False)
+OBJECTS = PROFILE.get('objects', False)
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
 PITCH_J = RIG_PITCH if RIG_PITCH is not None else 0.28
 ROLL_J = 0.18 * PITCH_J / 0.28
@@ -1350,6 +1351,377 @@ def match_view(rng, pending, img_w, img_h, room):
     return labels, truth, hfov, note
 
 
+# --- Objects profile --------------------------------------------------------
+# Plain coloured venue objects (bins, buckets, crates, cloths, labelled equipment cases) on floors,
+# shelves, tables and stacks. No numbers, no glowing outlines, never labelled. Own random streams.
+objs = dict(items=[], stations=[], robots=[])
+if OBJECTS:
+    rng_p = random.Random(f'{a.seed}-palette')
+    OBJ_FAMILIES = {'red': (0.60, 0.02, 0.02), 'pink-red': (0.80, 0.03, 0.13), 'blue': (0.02, 0.10, 0.55), 'teal': (0.01, 0.26, 0.30), 'cyan': (0.02, 0.55, 0.65)}
+    obj_mats = {k: [material(f'obj-{k}-{i}', tuple(min(0.9, max(0.005, v * rng_p.uniform(0.7, 1.3))) for v in c), roughness=rng_p.uniform(0.3, 0.9), specular=rng_p.uniform(0.2, 0.6))
+                    for i in range(5)] for k, c in OBJ_FAMILIES.items()}
+    obj_mats['plain'] = [material(f'obj-plain-{i}', c, roughness=rng_p.uniform(0.4, 0.9)) for i, c in enumerate((
+        (0.75, 0.75, 0.73), (0.35, 0.36, 0.38), (0.05, 0.05, 0.055), (0.55, 0.48, 0.36), (0.60, 0.42, 0.05), (0.10, 0.25, 0.10)))] + [prop_mats['cardboard']] * 4
+    case_mats = [material(f'obj-case-{i}', c, roughness=r) for i, (c, r) in enumerate((((0.012, 0.012, 0.014), 0.5), ((0.03, 0.03, 0.035), 0.7), ((0.015, 0.02, 0.035), 0.4)))]
+    alu_mat = material('obj-aluminium', (0.70, 0.71, 0.73), roughness=0.32, metallic=0.9)
+    card_mat, ink_mat = material('obj-card', (0.82, 0.82, 0.80), roughness=0.7), material('obj-ink', (0.02, 0.02, 0.02), roughness=0.7)
+OBJ_LETTERS = 'ABCDGHKMNPRUVWXY'  # nothing that reads as 1, 3, 4 or 7
+
+
+def raw_mesh(name, verts, faces, mats, index=None, parent=None, location=(0, 0, 0), rotation=(0, 0, 0)):
+    data = bpy.data.meshes.new(name)
+    data.from_pydata([tuple(v) for v in verts], [], faces)
+    for m in mats:
+        data.materials.append(m)
+    if index:
+        data.polygons.foreach_set('material_index', index)
+    data.update()
+    o = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(o)
+    o.parent, o.location, o.rotation_euler, o['dynamic'] = parent, location, rotation, True
+    return o
+
+
+def boxes(name, parts, mats, parent=None, location=(0, 0, 0), rotation=(0, 0, 0)):
+    """One mesh from many boxes: parts = [(centre, size, material index)]."""
+    verts, faces, index = [], [], []
+    for (cx, cy, cz), (sx, sy, sz), m in parts:
+        n = len(verts)
+        verts += [(cx + x * sx / 2, cy + y * sy / 2, cz + z * sz / 2) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+        faces += [tuple(n + i for i in f) for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+        index += [m] * 6
+    return raw_mesh(name, verts, faces, mats, index, parent, location, rotation)
+
+
+def tub(name, w, d, h, taper, power, mat, parent, location, yaw, lid=None):
+    """Open bucket (power 2) or rounded bin (power 6 to 12) with a rim, or closed with a lid."""
+    n, wall, rim, verts, faces, index = 32, 0.006, min(0.035, h * 0.15), [], [], []
+
+    def ring(scale, inset, z):
+        k = len(verts)
+        for i in range(n):
+            t = 2 * math.pi * i / n
+            c, q = math.cos(t), math.sin(t)
+            r = (abs(c) ** power + abs(q) ** power) ** (-1 / power)
+            verts.append((r * c * (w / 2 * scale - inset), r * q * (d / 2 * scale - inset), z))
+        return k
+
+    def join(k0, k1, m=0):
+        faces.extend((k0 + i, k0 + (i + 1) % n, k1 + (i + 1) % n, k1 + i) for i in range(n))
+        index.extend([m] * n)
+
+    foot, neck = ring(taper, 0.012, 0.0), ring(1.0, 0.012, h - rim)
+    faces.append(tuple(range(foot + n - 1, foot - 1, -1)))
+    index.append(0)
+    out0, out1 = ring(1.0, 0.0, h - rim), ring(1.0, 0.0, h)
+    join(foot, neck)
+    join(neck, out0)
+    join(out0, out1)
+    if lid:
+        l0, l1 = ring(1.02, 0.0, h), ring(1.0, 0.008, h + 0.018)
+        join(out1, l0, 1)
+        join(l0, l1, 1)
+        faces.append(tuple(range(l1, l1 + n)))
+        index.append(1)
+    else:
+        in1, in0 = ring(1.0, 0.012 + wall, h), ring(taper, 0.012 + wall, wall)
+        join(out1, in1)
+        join(in1, in0)
+        faces.append(tuple(range(in0, in0 + n)))
+        index.append(0)
+    return raw_mesh(name, verts, faces, [mat, lid or mat], index, parent, location, (0, 0, yaw))
+
+
+def cloth(rng, name, w, top, drop, mat, parent, x, edge_y, z):
+    """Cloth lying on a surface and hanging over its front edge, with folds."""
+    nu, nv, k, phase, depth = 24, 18, rng.uniform(18, 45), rng.uniform(0, 6.28), rng.uniform(0.006, 0.022)
+    verts, faces, slant = [], [], rng.uniform(-0.12, 0.12)
+    for j in range(nv + 1):
+        q = (top + drop) * j / nv
+        for i in range(nu + 1):
+            u = (i / nu - 0.5) * w
+            wave = 0.5 + 0.5 * math.sin(k * u + phase + 0.8 * math.sin(3 * k * u / 7))
+            if q < top:
+                verts.append((x + u, edge_y - 0.004 + (top - q), z + 0.003 + 0.004 * wave))
+            else:
+                down = q - top
+                verts.append((x + u * (1 - 0.15 * down / drop) + slant * down, edge_y - 0.006 - depth * wave * min(1.0, down / 0.08), z + 0.003 + 0.004 * wave - down * (1 + 0.06 * math.sin(5 * u / w + phase))))
+    for j in range(nv):
+        for i in range(nu):
+            b = j * (nu + 1) + i
+            faces.append((b, b + 1, b + nu + 2, b + nu + 1))
+    o = raw_mesh(name, verts, faces, [mat], parent=parent)
+    o.data.polygons.foreach_set('use_smooth', [True] * len(faces))
+    return o
+
+
+def obj_colour(rng, vivid=0.65):
+    family = rng.choice(('red', 'pink-red', 'pink-red', 'blue', 'teal', 'cyan')) if rng.random() < vivid else 'plain'
+    return family, rng.choice(obj_mats[family])
+
+
+def note_item(obj, kind, family, centre, width):
+    if family != 'plain':
+        objs['items'].append(dict(obj=obj, kind=kind, colour=family, centre=Vector(centre), width=width))
+
+
+def text_on(rng, parent, x, y, z, size, mat):
+    """A line of letters on a front face (facing -y)."""
+    curve = bpy.data.curves.new('obj-text', 'FONT')
+    curve.body = ''.join(rng.choice(OBJ_LETTERS) for _ in range(rng.randint(3, 7)))
+    curve.size, curve.align_x, curve.align_y, curve.extrude = size, 'CENTER', 'CENTER', 0.0004
+    curve.materials.append(mat)
+    o = bpy.data.objects.new('obj-text', curve)
+    bpy.context.collection.objects.link(o)
+    o.parent, o.location, o.rotation_euler, o['dynamic'] = parent, (x, y, z), (math.pi / 2, 0, 0), True
+
+
+def equipment_case(rng, parent, x, y, z, w, d, h, yaw):
+    """Dark case with aluminium edges, latches and a handle, and plain labels on the front."""
+    e, box = rng.uniform(0.014, 0.028), rng.choice(case_mats)
+    parts = [((0, 0, h / 2), (w - e, d - e, h - e), 0)]
+    for p in (-1, 1):
+        for q in (-1, 1):
+            parts += [((0, p * (d - e) / 2, h / 2 + q * (h - e) / 2), (w, e, e), 1), ((p * (w - e) / 2, 0, h / 2 + q * (h - e) / 2), (e, d, e), 1), ((p * (w - e) / 2, q * (d - e) / 2, h / 2), (e, e, h), 1)]
+            parts += [((p * (w - 1.6 * e) / 2, q * (d - 1.6 * e) / 2, h / 2 + r * (h - 1.8 * e) / 2), (1.7 * e, 1.7 * e, 1.8 * e), 1) for r in (-1, 1)]
+    front, seam = -d / 2 + e / 2, h * rng.uniform(0.62, 0.80)
+    if rng.random() < 0.7:
+        parts.append(((0, front - 0.003, seam), (w - 2 * e, 0.008, e * 0.8), 1))
+        parts += [((p * w * 0.3, front - 0.008, seam - 0.01), (0.045, 0.014, 0.06), 1) for p in (-1, 1)]
+    case = boxes('obj-case', parts, [box, alu_mat], parent, (x, y, z), (0, 0, yaw))
+    # Labels sit on a grid of front cells, so they never overlap.
+    cells = [(cx, cz) for cx in (-0.30, 0.0, 0.30) for cz in (0.22, 0.48)]
+    rng.shuffle(cells)
+    family, mat = obj_colour(rng, 1.0)
+    room = min(0.29 * w, 0.27 * h)
+    for i in range(rng.randint(1, 4)):
+        cx, cz = cells[i]
+        at = (cx * w + rng.uniform(-0.02, 0.02) * w, front - 0.0015, cz * h)
+        roll = rng.random()
+        if i == 0 or roll < 0.25:
+            side = room * rng.uniform(0.65, 1.0)
+            if i and rng.random() < 0.6:
+                family, mat = obj_colour(rng, 0.8)
+            if rng.random() < 0.6:
+                o = cylinder('obj-label-round', at, side / 2, 0.003, mat, case, rotation=(math.pi / 2, 0, 0))
+            else:
+                o = boxes('obj-label-square', [((0, 0, 0), (side * rng.uniform(1.0, 1.4), 0.003, side), 0)], [mat], case, at)
+            note_item(o, 'label', family, (0, 0, 0), side)
+        elif roll < 0.7:
+            boxes('obj-card', [((0, 0, 0), (0.27 * w, 0.003, room * 0.6), 0)], [card_mat], case, at)
+            text_on(rng, case, at[0], at[1] - 0.0022, at[2], room * 0.36, ink_mat)
+        else:
+            text_on(rng, case, at[0], at[1] - 0.001, at[2], room * 0.42, card_mat)
+    return case
+
+
+def put_object(rng, parent, x, y, z, max_w, max_d, max_h):
+    """Stand one object with its foot at height z, left edge at x. Returns the width used."""
+    kind = rng.choice(('bin', 'bin', 'bucket', 'box', 'box', 'crate', 'folded', 'case', 'roll'))
+    family, mat = obj_colour(rng)
+    w, d, h = rng.uniform(0.14, 0.45), rng.uniform(0.16, 0.40), rng.uniform(0.10, 0.36)
+    w, d, h = min(w, max_w), min(d, max_d * 0.92), min(h, max_h * 0.92)
+    if w < 0.08 or h < 0.06:
+        return max_w
+    if kind == 'bucket' or kind == 'roll':
+        w = d = min(w, d)
+    yaw = rng.uniform(-0.12, 0.12) if w < 0.8 * max_w else 0.0
+    cx = x + w / 2 + 0.01
+    if kind == 'bin':
+        o = tub('obj-bin', w, d, h, rng.uniform(0.80, 0.95), rng.uniform(5, 14), mat, parent, (cx, y, z), yaw, obj_colour(rng, 0.4)[1] if rng.random() < 0.3 else None)
+    elif kind == 'bucket':
+        o = tub('obj-bucket', w, d, h, rng.uniform(0.70, 0.88), 2, mat, parent, (cx, y, z), yaw)
+    elif kind == 'roll':
+        o = cylinder('obj-roll', (cx, y, z + h / 2), w / 2, h, mat, parent)
+    elif kind == 'crate':
+        t, slats = 0.012, rng.randint(3, 5)
+        parts = [((0, 0, t / 2), (w, d, t), 0)] + [((p * (w - t) / 2, q * (d - t) / 2, h / 2), (2 * t, 2 * t, h), 0) for p in (-1, 1) for q in (-1, 1)]
+        for i in range(slats):
+            sz, sh = h * (i + 0.5) / slats, h / slats * 0.68
+            parts += [((0, p * (d - t) / 2, sz), (w, t, sh), 0) for p in (-1, 1)] + [((p * (w - t) / 2, 0, sz), (t, d, sh), 0) for p in (-1, 1)]
+        o = boxes('obj-crate', parts, [mat], parent, (cx, y, z), (0, 0, yaw))
+    elif kind == 'folded':
+        parts, mats, zz = [], [mat], 0.0
+        for i in range(rng.randint(1, 4)):
+            t = rng.uniform(0.02, 0.05)
+            if zz + t > h:
+                break
+            parts.append(((rng.uniform(-0.006, 0.006), rng.uniform(-0.006, 0.006), zz + t / 2), (w * rng.uniform(0.93, 1.0), d * rng.uniform(0.93, 1.0), t), len(mats) - 1))
+            zz += t
+            if rng.random() < 0.5:
+                mats.append(obj_colour(rng)[1])
+        h = max(zz, 0.02)
+        o = boxes('obj-folded', parts, mats, parent, (cx, y, z), (0, 0, yaw))
+    elif kind == 'case' and w > 0.22 and h > 0.15:
+        equipment_case(rng, parent, cx, y, z, w, d, h, yaw)
+        return w + 0.02
+    else:
+        lid = h * rng.uniform(0.12, 0.3)
+        parts = [((0, 0, (h - lid) / 2), (w * 0.97, d * 0.97, h - lid), 0), ((0, 0, h - lid / 2), (w, d, lid), 1)]
+        o = boxes('obj-box', parts, [mat, mat if rng.random() < 0.7 else obj_colour(rng, 0.3)[1]], parent, (cx, y, z), (0, 0, yaw))
+    note_item(o, kind, family, (0, 0, h / 2) if kind != 'roll' else (0, 0, 0), w)
+    return w + 0.02
+
+
+def fill_row(rng, parent, w, d, z, max_h, fullness):
+    x = -w / 2 + 0.03 + rng.uniform(0, 0.15)
+    while x < w / 2 - 0.12:
+        if rng.random() < fullness:
+            x += put_object(rng, parent, x, rng.uniform(-0.03, 0.03), z, w / 2 - 0.02 - x, d, max_h)
+        x += rng.uniform(0.01, 0.16)
+
+
+def station(rng, kind):
+    """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
+    root = empty(f'obj-{kind}')
+    if kind == 'shelf':
+        w, d, gap, n = rng.uniform(0.8, 1.6), rng.uniform(0.34, 0.5), rng.uniform(0.30, 0.46), rng.randint(2, 4)
+        base, t = rng.uniform(0.06, 0.2), 0.025
+        top = base + n * gap
+        frame = rng.choice((prop_mats['metal_rack'], prop_mats['wood_desk'], chassis_mats[0], chassis_mats[3]))
+        parts = [((p * (w / 2 - 0.02), q * (d / 2 - 0.02), (top + t) / 2), (0.04, 0.04, top + t), 0) for p in (-1, 1) for q in (-1, 1)]
+        parts += [((0, 0, base + i * gap + t / 2), (w, d, t), 0) for i in range(n + 1)]
+        if rng.random() < 0.4:
+            parts.append(((0, d / 2 - 0.005, top / 2), (w - 0.08, 0.01, top), 0))
+        boxes('obj-shelf', parts, [frame], root)
+        for i in range(n + 1):
+            z = base + i * gap + t
+            fill_row(rng, root, w - 0.08, d - 0.04, z, gap - t if i < n else 0.4, 0.85)
+            if rng.random() < 0.15:
+                family, mat = obj_colour(rng, 0.9)
+                cw, drop = rng.uniform(0.15, 0.4), rng.uniform(0.10, gap * 0.8)
+                note_item(cloth(rng, 'obj-cloth', cw, 0.05, drop, mat, root, rng.uniform(-0.2, 0.2) * w, -d / 2, z), 'cloth', family, (0, -d / 2 - 0.01, z - drop / 2), cw)
+    elif kind == 'table':
+        w, d, h, t = rng.uniform(0.9, 1.7), rng.uniform(0.5, 0.75), rng.uniform(0.45, 0.85), 0.035
+        parts = [((0, 0, h - t / 2), (w, d, t), 0)] + [((p * (w / 2 - 0.04), q * (d / 2 - 0.04), (h - t) / 2), (0.045, 0.045, h - t), 1) for p in (-1, 1) for q in (-1, 1)]
+        boxes('obj-table', parts, [rng.choice((prop_mats['wood_desk'], chassis_mats[3], chassis_mats[0])), prop_mats['metal_rack']], root)
+        fill_row(rng, root, w, d - 0.12, h, 0.45, 0.8)
+        if rng.random() < 0.45:
+            family, mat = obj_colour(rng, 0.9)
+            cw, drop, cx = rng.uniform(0.2, 0.6), rng.uniform(0.12, 0.4 * h), rng.uniform(-0.25, 0.25) * w
+            note_item(cloth(rng, 'obj-cloth', cw, 0.05, drop, mat, root, cx, -d / 2, h), 'cloth', family, (cx, -d / 2 - 0.01, h - drop / 2), cw)
+        if rng.random() < 0.5:
+            fill_row(rng, root, w - 0.2, d - 0.1, 0.0, h - 0.1, 0.6)
+    elif kind == 'cases':
+        cols = [(rng.uniform(0.38, 0.75), rng.randint(1, 3)) for _ in range(rng.randint(1, 3))]
+        gaps, d = [rng.uniform(0.02, 0.12) for _ in cols], rng.uniform(0.36, 0.55)
+        w = sum(c for c, _ in cols) + sum(gaps)
+        x = -w / 2
+        for (cw, rows), g in zip(cols, gaps):
+            z = 0.0
+            for _ in range(rows):
+                h = rng.uniform(0.26, 0.5)
+                equipment_case(rng, root, x + cw / 2, 0, z, cw, d, h, rng.uniform(-0.03, 0.03))
+                z += h
+            if rng.random() < 0.35 and z < 1.3:
+                put_object(rng, root, x + 0.03, 0, z, cw - 0.08, d - 0.1, 0.35)
+            x += cw + g
+    else:
+        w, d = rng.uniform(0.9, 1.8), 0.5
+        fill_row(rng, root, w, d, 0.0, 0.5, 0.9)
+    return root, w, d
+
+
+def object_scene(rng, index, room):
+    """Objects in a room or on open floor, plus lit robots in every second scene. Fills objs and returns pending."""
+    objs.update(items=[], stations=[], robots=[])
+    pending, kinds = [], ['shelf', 'table', 'cases', 'cases', 'floor']
+    n = rng.randint(3, 6)
+    row = rng.randint(2, 4) if room else 0  # this many along the back wall
+    x = rng.uniform(-4.5, -2.0)
+    for i in range(n):
+        root, w, d = station(rng, rng.choice(kinds))
+        radius = math.hypot(w, d) / 2
+        for _ in range(60):
+            if i < row:
+                loc, yaw = Vector((x + w / 2, room[1] - 0.1 - d / 2 - rng.uniform(0.03, 0.12), 0)), rng.uniform(-0.02, 0.02)
+            else:
+                loc, yaw = Vector((rng.uniform(-3.5, 3.5), rng.uniform(0.0, (room[1] - 2.0) if room else 5.0), 0)), rng.uniform(-0.9, 0.9)
+            if all((loc - q['loc']).length > radius + q['radius'] + 0.1 for q in objs['stations'] if not (i < row and q['wall'])):
+                break
+        else:
+            for ch in [*root.children_recursive, root]:
+                objs['items'] = [q for q in objs['items'] if q['obj'] is not ch]
+                bpy.data.objects.remove(ch, do_unlink=True)
+            continue
+        if i < row:
+            x += w + rng.uniform(0.08, 0.7)
+        root.location, root.rotation_euler = loc, (0, 0, yaw)
+        objs['stations'].append(dict(loc=loc, radius=radius, yaw=yaw, wall=i < row, half=(w / 2, d / 2)))
+    lits = ([True] * rng.choice((1, 1, 2)) if index % 2 == 0 else []) + [False] * (rng.random() < 0.35)
+    first = (index // 2 * 3) % 8
+    for i, lit in enumerate(lits):
+        for _ in range(60):
+            near = rng.choice(objs['stations'])
+            ahead, across = near['half'][1] + rng.uniform(0.6, 2.4), rng.uniform(-1.4, 1.4)
+            c, q = math.cos(near['yaw']), math.sin(near['yaw'])
+            loc = near['loc'] + Vector((q * ahead + c * across, -c * ahead + q * across, 0))
+            if all((loc - o['loc']).length > o['radius'] + 0.42 for o in objs['stations']) and all((loc - r['loc']).length > 0.75 for r in objs['robots']):
+                break
+        else:
+            continue
+        rb = match_robot(rng, loc, rng.uniform(-math.pi, math.pi), (first + 5 * i) % 8, lit, None)
+        objs['robots'].append(rb)
+        pending.extend(rb['panels'])
+    bpy.context.view_layer.update()
+    return pending
+
+
+def visible_items(depsgraph, img_w, img_h):
+    """Coloured objects whose centre the camera sees, with their width in pixels."""
+    out, focal = [], cam.data.lens / 36 * img_w
+    for q in objs['items']:
+        p = q['obj'].matrix_world @ q['centre']
+        ray = p - cam.location
+        x, y = project(p, img_w, img_h)
+        if not (0 <= x < img_w and 0 <= y < img_h) or camera_point(p)[2] < 0.1:
+            continue
+        hit, at, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length + 0.05)
+        if hit and (obj.name == q['obj'].name or (at - p).length < 0.02):
+            out.append(dict(kind=q['kind'], colour=q['colour'], width_px=round(focal * q['width'] / ray.length, 1), distance=round(ray.length, 2), at=[round(x), round(y)]))
+    return out
+
+
+def object_view(rng, pending, img_w, img_h, room):
+    """Aim at one coloured object from 1.5 to 8 m; lit scenes also need a readable panel in view."""
+    cam.animation_data_clear()
+    s.render.use_motion_blur = False
+    hfov = rng.uniform(66.5, 71.5)
+    cam.data.lens = 36 / (2 * math.tan(math.radians(hfov / 2)))
+    lit = any(q[5] for q in pending)
+    if rng.random() < 0.55:  # overexposed: flat colours look as if they glow
+        s.view_settings.exposure += rng.uniform(0.4, 1.0) if lit else rng.uniform(0.7, 2.3)
+    graph = depsgraph_now()
+    for attempt in range(150):
+        item = rng.choice(objs['items'])
+        turn = item['obj'].matrix_world.to_euler('XYZ').z + rng.uniform(-0.9, 0.9)
+        pos = item['obj'].matrix_world @ item['centre']
+        # The target is as wide as a panel usually is: 12 to 60 px.
+        dist = min(8.0, max(1.5, cam.data.lens / 36 * img_w * item['width'] / math.exp(rng.uniform(math.log(12), math.log(60)))))
+        loc = pos + Vector((math.sin(turn), -math.cos(turn), 0)) * dist
+        loc.z = rng.uniform(0.22, 0.65) if rng.random() < 0.7 else rng.uniform(0.65, 1.5)
+        if room and (abs(loc.x) > room[0] - 0.4 or loc.y > room[1] - 0.4) or loc.y < -9.0:
+            continue
+        if any((Vector((loc.x, loc.y, 0)) - q['loc']).length < q['radius'] + 0.5 for q in objs['stations']) or any((Vector((loc.x, loc.y, 0)) - r['loc']).length < 0.9 for r in objs['robots']):
+            continue
+        aim = pos + Vector((math.cos(turn), math.sin(turn), 0)) * rng.uniform(-0.3, 0.3) * dist + Vector((0, 0, rng.uniform(-0.12, 0.12) * dist))
+        set_camera(loc, aim_camera(loc, aim, rng.uniform(-10, 10) if rng.random() < 0.2 else rng.uniform(-3, 3)).to_euler('XYZ'), None)
+        if close_from_above(cam.location) or (aim - loc).normalized().z > 0.26:  # 15 degrees up: no ceiling views
+            continue
+        labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
+        graph = depsgraph_now()
+        seen = visible_items(graph, img_w, img_h)
+        if not seen or clipped:
+            continue
+        shown = [q[6] for q in pending if labelled(q[6], truth)]
+        edge_on = any(-sum(c * d for c, d in zip(q['normal'], q['position'])) / math.dist(q['position'], (0, 0, 0)) < MATCH_MIN_COS for q in truth)
+        readable = shown and max(panel_width_px(q, img_w, img_h) for q in shown) >= MATCH_FRONT_PX
+        if edge_on or any(covered_share(q, graph) > 0.55 for q in shown) or (lit and attempt < 120 and not readable):
+            continue
+        return labels, truth, hfov, dict(seen=seen, exposure=round(s.view_settings.exposure, 2), attempts=attempt + 1)
+    raise RuntimeError('objects: no usable view in 150 tries')
+
+
 vps = max(1, a.views_per_scene)
 cur_scene_idx = -1
 instance_index = (a.start_index // vps) * 4
@@ -1393,6 +1765,8 @@ for index in range(a.start_index, end_index):
             scene_type = 3 if scene_roll < 0.50 else (2 if scene_roll < 0.76 else (0 if scene_roll < 0.91 else 1))
         if MATCH:  # open floor or a large room: long views need the space
             scene_type = 3 if scene_roll < 0.65 else 2
+        if OBJECTS:
+            scene_type = 3 if scene_roll < 0.45 else 2
 
         for obj in arena_arcc:
             obj.hide_render = (scene_type != 0)
@@ -1450,7 +1824,7 @@ for index in range(a.start_index, end_index):
             cube('room-floor', (0, 0, -0.04), (22, 22, 0.08), fmat)
             room_back_y = rng.uniform(4.5, 9.5)
             room_half_x = rng.uniform(3.2, 7.5)
-            if MATCH:
+            if MATCH or OBJECTS:
                 room_back_y, room_half_x = room_back_y + 1.5, room_half_x * 0.4 + 6.0
             cube('room-back-wall', (0, room_back_y, 2.2), (22, 0.2, 4.5), wmat)
             cube('room-left-wall', (-room_half_x, 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
@@ -1516,6 +1890,8 @@ for index in range(a.start_index, end_index):
             light.data.size = sz
 
         is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % (24 if MATCH else 12) == 0)
+        if OBJECTS:
+            is_empty = True  # object_scene places everything, lit robots included
 
         if is_empty:
             cam_z = rng.uniform(0.22, 1.6)
@@ -1604,14 +1980,14 @@ for index in range(a.start_index, end_index):
         cam_fwd_init = (target_aim_pt - cam_base_loc).normalized()
         cam_right_init = flat_right
 
-        if scene_type in (2, 3) and (is_empty or rng.random() < (0.65 if a.hard else 0.45)):
+        if not OBJECTS and scene_type in (2, 3) and (is_empty or rng.random() < (0.65 if a.hard else 0.45)):
             add_indoor_clutter(cam_base_loc, flat_fwd, flat_right, rng, min_d=max(2.6, target_d + 0.9), max_d=8.0, count=rng.randint(2, 5))
 
         pending = []
         first_panel_pos = None
         primary_actor = None
 
-        if is_empty or rng.random() < (0.45 if a.hard else 0.30):
+        if not OBJECTS and (is_empty or rng.random() < (0.45 if a.hard else 0.30)):
             n_dist = rng.randint(2, 4) if is_empty else rng.randint(1, 2)
             for d_i in range(n_dist):
                 dd = rng.uniform(1.4, 4.6) if is_empty else rng.uniform(max(1.5, target_d + 0.6), 5.5)
@@ -1836,6 +2212,9 @@ for index in range(a.start_index, end_index):
                 cube('shadow-gobo', (sh_pos.x, sh_pos.y, sh_pos.z), (1.1, 0.7, 0.05), chassis_mats[0],
                      rotation=(0, rng.uniform(-0.3, 0.3), rng.uniform(-1, 1)))
 
+        if OBJECTS:
+            pending = object_scene(random.Random(f'{a.seed}-{scene_idx}-objects'), scene_idx, (room_half_x, room_back_y) if scene_type == 2 else None)
+
         scene_state = {
             'pending': pending, 'is_empty': is_empty, 'scene_type': scene_type,
             'target_d': target_d, 'aim_z': aim_z, 'cam_base_loc': cam_base_loc.copy(),
@@ -1979,6 +2358,11 @@ for index in range(a.start_index, end_index):
         labels, truth, hfov_deg, match_note = match_view(random.Random(f'{a.seed}-{index}-match-view'), pending, img_w, img_h,
                                                          (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
 
+    object_note = None
+    if OBJECTS:
+        labels, truth, hfov_deg, object_note = object_view(random.Random(f'{a.seed}-{index}-object-view'), pending, img_w, img_h,
+                                                           (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
+
     stem = f'{index:06d}'
     (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
     sidecar = dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth,
@@ -1988,6 +2372,8 @@ for index in range(a.start_index, end_index):
         sidecar['unlabelled'] = unlabelled_panels(img_w, img_h)
     if match_note:
         sidecar['match_hard'] = match_note
+    if object_note:
+        sidecar['objects'] = object_note
     (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
     bpy.ops.render.render(write_still=True)
