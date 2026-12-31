@@ -6,6 +6,8 @@ status.json current and appends a val report (recall by distance and angle, per-
 colour swaps, keypoint error) to runs/<name>/report.jsonl. Recipes A and B are described in RECIPES.
 """
 import argparse
+import collections
+import copy
 import datetime as dt
 import json
 import math
@@ -168,7 +170,67 @@ def patch_class_loss(criterion, rule):
         patch(head)
 
 
-def make_trainer(recipe: dict, rule=None):
+def run_in_fp32(layers):
+    """Run these top-level model layers in 32-bit under mixed precision. In mixed-r1 the last convolution of layer 22
+    reached 65,535; 16-bit stops at 65,504, so its output became infinite and the loss NaN."""
+    from ultralytics.nn.modules import C3k2
+    raw = C3k2.forward
+
+    def forward(self, x):  # only top-level layers carry an index, `i`
+        if getattr(self, 'i', None) in layers and torch.is_autocast_enabled('cuda'):
+            with torch.autocast('cuda', enabled=False):
+                return raw(self, x.float())
+        return raw(self, x)
+
+    C3k2.forward = forward
+
+
+def finite(state) -> bool:
+    return all(torch.isfinite(v).all() for v in state.values() if v.is_floating_point())
+
+
+class Alarm:
+    """Stops the run on a non-finite loss, a streak of non-finite gradients, or a loss that stays far above its mean."""
+
+    def __init__(self, streak=5, settle=500, jump=2.5, recent=20):
+        self.streak, self.settle, self.jump = streak, settle, jump
+        self.n = self.bad = self.skipped = 0
+        self.mean, self.recent = None, collections.deque(maxlen=recent)
+
+    def gradient(self, norm: float):
+        self.bad = 0 if math.isfinite(norm) else self.bad + 1
+        self.skipped += self.bad > 0
+        if self.bad >= (self.streak if self.n > self.settle else 20):  # the loss scale first searches downwards
+            raise RuntimeError(f'ALARM: {self.bad} non-finite gradients in a row at batch {self.n}')
+
+    def loss(self, items: dict):
+        self.n += 1
+        if not all(math.isfinite(v) for v in items.values()):
+            raise RuntimeError(f'ALARM: non-finite loss at batch {self.n}: {items}')
+        total = sum(items.values())
+        self.recent.append(total)
+        now_ = sum(self.recent) / len(self.recent)
+        if self.n > self.settle and now_ > self.jump * self.mean:
+            raise RuntimeError(f'ALARM: loss {now_:.3g} against a mean of {self.mean:.3g} at batch {self.n}')
+        self.mean = total if self.mean is None else self.mean + (total - self.mean) / min(self.n, 2000)
+
+
+def save_mid(t, folder: Path):
+    """A resumable checkpoint inside an epoch: copy it over last.pt to repeat that epoch from here. Keeps the last two."""
+    if not (finite(t.ema.ema.state_dict()) and finite(t.model.state_dict())):
+        raise RuntimeError('ALARM: non-finite weights')
+    folder.mkdir(parents=True, exist_ok=True)
+    new, old = (folder / f'mid-{k}.pt' for k in 'ab')
+    if new.exists() and (not old.exists() or new.stat().st_mtime > old.stat().st_mtime):
+        new = old
+    tmp = new.with_suffix('.tmp')
+    torch.save(dict(epoch=t.epoch - 1, best_fitness=t.best_fitness, model=None, ema=copy.deepcopy(t.ema.ema),
+                    updates=t.ema.updates, optimizer=t.optimizer.state_dict(), scaler=t.scaler.state_dict(),
+                    train_args=vars(t.args), date=now()), tmp)
+    tmp.replace(new)
+
+
+def make_trainer(recipe: dict, rule=None, alarm=None):
     class DatasetV5(YOLODataset):
         def build_transforms(self, hyp):
             transforms = super().build_transforms(hyp)
@@ -189,6 +251,19 @@ def make_trainer(recipe: dict, rule=None):
             super().set_model_attributes()
             if recipe['oks_sigma']:  # read by v8PoseLoss; val metrics keep the stock sigma
                 self.model.kpt_oks_sigmas = [recipe['oks_sigma']] * self.data['kpt_shape'][0]
+
+        def optimizer_step(self):
+            self.scaler.unscale_(self.optimizer)
+            alarm.gradient(float(torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=10.0)))
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
+            self.optimizer.zero_grad()
+            self.ema.update(self.model)
+
+        def _handle_nan_recovery(self, epoch):  # stock: silently repeats the epoch up to three times
+            if not (self.loss.isfinite() and finite(self.ema.ema.state_dict())):
+                raise RuntimeError(f'ALARM: non-finite loss or weights after epoch {epoch + 1}')
+            return False
 
     if rule:  # on the class: checkpoints pickle the model object
         build = PoseModel.init_criterion
@@ -223,6 +298,8 @@ def main() -> None:
                    help='bar spacing in input pixels below which the number does not count in the class loss')
     p.add_argument('--small', type=float, nargs=2, default=[1, 0], metavar=('WEIGHT', 'PX'),
                    help='class loss weight of readable panels with a bar spacing under PX')
+    p.add_argument('--fp32-layers', type=int, nargs='*', default=[22], help='layers kept in 32-bit under mixed precision')
+    p.add_argument('--save-minutes', type=float, default=15, help='minutes between checkpoints inside an epoch')
     p.add_argument('--domain', nargs='*', default=[], metavar='KEY=VALUE', help='override any camera augmentation')
     p.add_argument('--set', nargs='*', default=[], metavar='KEY=VALUE', help='override any Ultralytics argument')
     a = p.parse_args()
@@ -255,7 +332,8 @@ def main() -> None:
         cli=vars(a), args=args, domain=recipe['domain'], oks_sigma=recipe['oks_sigma'], started=now()),
         indent=1, default=str) + '\n')
 
-    report, temps = {}, Temps(out)
+    report, temps, alarm, saved = {}, Temps(out), Alarm(), [time.time()]
+    run_in_fp32(set(a.fp32_layers))
 
     def on_start(t):
         report['r'] = ValReport(t.data['val'], out, device=t.device)
@@ -271,6 +349,10 @@ def main() -> None:
 
     def on_batch(t):
         t._n = getattr(t, '_n', 0) + 1
+        alarm.loss({k: float(v) for k, v in t.loss_items.items()})
+        if time.time() - saved[0] > 60 * a.save_minutes:
+            save_mid(t, out / 'weights')
+            saved[0] = time.time()
         temps.sample()
         nb = len(t.train_loader)
         frac = (t._n % nb or nb) / nb
@@ -279,7 +361,8 @@ def main() -> None:
             for g in t.optimizer.param_groups:
                 g['lr'] = g['initial_lr'] * f
             if t._n % 500 == 0:
-                print('LR', t.epoch + 1, t._n, [f"{g['lr']:.3g}" for g in t.optimizer.param_groups][:4], flush=True)
+                print('LR', t.epoch + 1, t._n, [f"{g['lr']:.3g}" for g in t.optimizer.param_groups][:4], 'scale', t.scaler.get_scale(),
+                      'skipped', alarm.skipped, flush=True)
         status.write(done=round(t.epoch + frac, 2), total=t.epochs, note='loss ' + ' '.join(
             f'{k.replace("_loss", "")} {float(v):.3g}' for k, v in (t.tloss or {}).items()))
 
@@ -306,7 +389,7 @@ def main() -> None:
         model.add_callback(ev, fn)
     status.write(force=True, total=a.epochs, note='starting')
     try:
-        trainer = make_trainer(recipe, rule)
+        trainer = make_trainer(recipe, rule, alarm)
         if a.resume:
             model.train(resume=True, trainer=trainer, augmentations=recipe['albu']())
         else:
