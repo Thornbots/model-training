@@ -25,6 +25,7 @@ import torch
 from ultralytics import YOLO
 from ultralytics.data.augment import RandomPerspective
 from ultralytics.data.dataset import YOLODataset
+from ultralytics.nn.tasks import PoseModel
 
 cv2.setNumThreads(1)
 HERE = Path(__file__).resolve().parent
@@ -112,7 +113,55 @@ class Temps:
         return f'cpu {max(c):.0f}C gpu {max(g):.0f}C'
 
 
-def make_trainer(recipe: dict):
+class ClassWeights:
+    """Per-panel class loss. `unread` lists the bar spacing in input pixels below which (old, LED) numbers cannot be
+    read: those panels are trained as "some panel of this colour", so a guess is neither rewarded nor punished.
+    Panels up to `small_px` wide get their class loss times `small`. Label visibility tells old (2) from LED (1)."""
+
+    def __init__(self, unread, small, small_px):
+        self.unread, self.small, self.small_px = unread, small, small_px
+
+    def __call__(self, bce, scores, targets, fg, gt_idx, gt_kpts):
+        if not gt_kpts.shape[1]:  # a batch without panels
+            return bce
+        k = gt_kpts[torch.arange(len(gt_idx), device=bce.device)[:, None], gt_idx]  # (batch, anchors, 4, 3)
+        seen = (k[..., 2] > 0).all(-1) & fg
+        px = ((k[..., 0, :2] - k[..., 1, :2]).norm(dim=-1) + (k[..., 3, :2] - k[..., 2, :2]).norm(dim=-1)) / 2
+        limit = torch.where(k[..., 2].amax(-1) > 1.5, self.unread[0], self.unread[1])
+        blind = seen & (px < limit)
+        w = torch.where(seen & ~blind & (px < self.small_px), self.small, 1.0)
+        out = bce * w[..., None]
+        if blind.any():
+            s, t = scores[blind], targets[blind]  # best score of the right colour carries the target, its siblings are free
+            red = t.argmax(-1) >= 4
+            own = torch.where(red[:, None], s[:, 4:], s[:, :4])
+            other = torch.where(red[:, None], bce[blind][:, :4], bce[blind][:, 4:])
+            one = torch.nn.functional.binary_cross_entropy_with_logits(own.amax(-1), t.amax(-1), reduction='none')
+            row = torch.zeros_like(s)
+            row[:, 0] = one + other.sum(-1)
+            out = out.masked_fill(blind[..., None], 0.0)
+            out[blind] = row.to(out.dtype)
+        return out
+
+
+def patch_class_loss(criterion, rule):
+    """Route the class loss of both YOLO26 heads through `rule`."""
+    for head in (criterion.one2many, criterion.one2one):
+        inner, seen = head.assigner, {}
+
+        class Spy(torch.nn.Module):
+            def forward(self, pd_scores, pd_bboxes, anc, labels, boxes, mask, **kw):
+                r = inner(pd_scores, pd_bboxes, anc, labels, boxes, mask, **kw)
+                seen.update(fg=r[3].bool(), idx=r[4], kpts=kw['gt_kpts'])
+                return r
+
+        def bce(scores, targets, _raw=head.bce, _seen=seen):
+            return rule(_raw(scores, targets), scores, targets, _seen['fg'], _seen['idx'], _seen['kpts'])
+
+        head.assigner, head.bce = Spy(), bce
+
+
+def make_trainer(recipe: dict, rule=None):
     class DatasetV5(YOLODataset):
         def build_transforms(self, hyp):
             transforms = super().build_transforms(hyp)
@@ -134,6 +183,15 @@ def make_trainer(recipe: dict):
             if recipe['oks_sigma']:  # read by v8PoseLoss; val metrics keep the stock sigma
                 self.model.kpt_oks_sigmas = [recipe['oks_sigma']] * self.data['kpt_shape'][0]
 
+    if rule:  # on the class: checkpoints pickle the model object
+        build = PoseModel.init_criterion
+
+        def init_criterion(self):
+            criterion = build(self)
+            patch_class_loss(criterion, rule)
+            return criterion
+
+        PoseModel.init_criterion = init_criterion
     return TrainerV5
 
 
@@ -154,10 +212,17 @@ def main() -> None:
     p.add_argument('--report-every', type=int, default=1, help='epochs between val reports')
     p.add_argument('--resume', action='store_true', help='continue this stage from its last.pt')
     p.add_argument('--no-status', action='store_true')
+    p.add_argument('--unread-px', type=float, nargs=2, default=[0, 0], metavar=('OLD', 'LED'),
+                   help='bar spacing in input pixels below which the number does not count in the class loss')
+    p.add_argument('--small', type=float, nargs=2, default=[1, 0], metavar=('WEIGHT', 'PX'),
+                   help='class loss weight of readable panels with a bar spacing under PX')
+    p.add_argument('--domain', nargs='*', default=[], metavar='KEY=VALUE', help='override any camera augmentation')
     p.add_argument('--set', nargs='*', default=[], metavar='KEY=VALUE', help='override any Ultralytics argument')
     a = p.parse_args()
 
     recipe = RECIPES[a.run]
+    recipe['domain'].update((k, json.loads(v)) for k, v in (kv.split('=', 1) for kv in a.domain))
+    rule = ClassWeights(a.unread_px, *a.small) if any(a.unread_px) or a.small[0] != 1 else None
     if a.stage.isdigit():  # real stages: published, approved data only
         d = a.root / 'data'
         if not (any(d.glob('READY-*.json')) and (d / 'APPROVED.json').exists() and Path(a.data).resolve().is_relative_to(d.resolve())):
@@ -234,7 +299,7 @@ def main() -> None:
         model.add_callback(ev, fn)
     status.write(force=True, total=a.epochs, note='starting')
     try:
-        trainer = make_trainer(recipe)
+        trainer = make_trainer(recipe, rule)
         if a.resume:
             model.train(resume=True, trainer=trainer, augmentations=recipe['albu']())
         else:

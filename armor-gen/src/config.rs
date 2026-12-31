@@ -48,6 +48,9 @@ pub struct Geometry {
     /// Front of the light bars above the plate; their depth if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_bar_front_m: Option<f64>,
+    /// Lit face of the right bar, a convex polygon in panel x, y; a rectangle if absent. The left bar mirrors it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_bar_outline_m: Option<Vec<[f64; 2]>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -239,6 +242,9 @@ pub struct Profile {
     /// Plain coloured venue objects on shelves, tables and stacks; lit robots in half the scenes.
     #[serde(default)]
     pub objects: bool,
+    /// With `objects`: screens, light strips, exit and warning signs and round badges among them.
+    #[serde(default)]
+    pub signs: bool,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,

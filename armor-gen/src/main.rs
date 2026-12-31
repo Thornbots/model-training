@@ -46,7 +46,7 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long, default_value_t = 0.5)]
         tolerance_px: f64,
-        /// The set was labelled with `--corners bars`: old light-bar spacing and length in metres [default: 0.135 0.055].
+        /// The set was labelled with `--corners bars`: old light-bar spacing and length in metres [default: 0.131 0.055].
         #[arg(long, num_args = 0..=2, value_names = ["SPACING", "LENGTH"])]
         bar_corners: Option<Vec<f64>>,
     },

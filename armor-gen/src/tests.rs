@@ -425,8 +425,8 @@ fn frame_cad_remap_and_fit() {
     assert_eq!(m.indices.len(), 3);
 }
 
-fn led_config() -> Config {
-    let root = tmp("led");
+fn led_config(test: &str) -> Config {
+    let root = tmp(&format!("led-{test}"));
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor_v5.toml")).unwrap();
     let text = regex_free_env(&text);
     std::fs::write(root.join("armor_v5.toml"), text).unwrap();
@@ -441,7 +441,7 @@ fn regex_free_env(text: &str) -> String {
 
 #[test]
 fn led_panel_matches_the_2027_contract() {
-    let cfg = led_config();
+    let cfg = led_config("contract");
     let g = &cfg.geometry;
     let led = g.led_panel.as_ref().unwrap();
     let border = led.border_mm();
@@ -491,7 +491,7 @@ fn led_housing_has_the_drawn_size_and_faces_outward() {
 #[test]
 fn gate_profile_is_the_same_for_every_face() {
     let (old, _) = test_config("gate");
-    let new = led_config();
+    let new = led_config("new");
     let json = |c: &Config| serde_json::to_value(&c.profiles["gate"]).unwrap();
     assert_eq!(json(&old), json(&new));
     let split = |c: &Config| c.splits.iter().find(|s| s.name == "gate").map(|s| (s.count, s.seed)).unwrap();
@@ -506,7 +506,7 @@ fn old_panel_config_builds_on_the_led_one() {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
     }
-    let (led, old) = (led_config(), Config::load(&root.join("armor_old.toml")).unwrap());
+    let (led, old) = (led_config("old"), Config::load(&root.join("armor_old.toml")).unwrap());
     let g = &old.geometry;
     assert!(g.led_panel.is_none() && g.sticker_panel.is_some());
     // The robot takes one panel size, so old bars and relabelled LED panels must agree.
@@ -514,6 +514,26 @@ fn old_panel_config_builds_on_the_led_one() {
     assert_eq!(old.patterns().unwrap(), ["1", "2", "3", "sentry", "1", "2", "3", "sentry"]);
     let ids = |c: &Config| c.classes.iter().map(|c| c.id).collect::<Vec<_>>();
     assert_eq!(ids(&led), ids(&old));
+    // The tapered bars are centred on the corners and as long as the label there, within 0.5 mm; faces point outward.
+    let k = panel_keypoints(g);
+    for (bar, x) in mesh::light_bars(g).iter().zip([k[0][0], k[1][0]]) {
+        let (lo, hi) = bar.bounds();
+        assert!(((lo[0] + hi[0]) as f64 / 2.0 - x).abs() < 5e-4 && (hi[2] as f64 - k[0][2]).abs() < 1e-6);
+        let half = hi[1] as f64;
+        assert!(half >= k[0][1] && half < k[0][1] + 5e-4);
+        let volume: f64 = bar
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| bar.positions[i as usize].map(f64::from));
+                dot(
+                    &a,
+                    &[b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]],
+                ) / 6.0
+            })
+            .sum();
+        assert!((volume - 3.2197e-4 * g.light_bar_depth_m).abs() < 2e-7, "{volume}");
+    }
 }
 
 #[test]

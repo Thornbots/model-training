@@ -79,7 +79,7 @@ struct Camera {
 }
 
 /// Old light bars, spacing and length: what `--corners bars` puts on LED panels.
-pub const OLD_BARS_M: (f64, f64) = (0.135, 0.055);
+pub const OLD_BARS_M: (f64, f64) = (0.131, 0.055);
 
 /// What a split must satisfy.
 pub struct Rules {

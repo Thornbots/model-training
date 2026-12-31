@@ -27,7 +27,7 @@ p.add_argument('--out', type=Path, help='split output directory')
 p.add_argument('--device', help='OPTIX, CUDA, HIP, METAL or CPU')
 p.add_argument('--sim', type=Path)
 p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
-p.add_argument('--bar-size', type=float, nargs=2, default=(0.135, 0.055), metavar=('SPACING', 'LENGTH'), help='old light bars in metres, for --corners bars')
+p.add_argument('--bar-size', type=float, nargs=2, default=(0.131, 0.055), metavar=('SPACING', 'LENGTH'), help='old light bars in metres, for --corners bars')
 p.add_argument('--corners', choices=('native', 'bars'), default='native', help="bars: label LED panels where an old panel's light bar ends would be; needs --truth-only")
 p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
@@ -80,9 +80,10 @@ LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
 STICKER = M.get('sticker')  # pre-2027 panel: printed number between two light bars
 TRACKED = bool(LED or STICKER)  # record every panel, so none is left out silently
-SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0725, 0.0460)  # half size of the part that identifies a panel
+SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of the part that identifies a panel
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
+SIGNS = PROFILE.get('signs', False)
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
@@ -325,13 +326,13 @@ for c in M['classes']:
         if LED:
             panel_templates[c['id'], face_set] = parts
             continue
-        # Check the axis convention against the manifest keypoints.
+        # Check the axis convention against the manifest keypoints; tapered bars end up to 0.5 mm past them.
         bar = parts['light_bar_right']
         xs = [v.co.x for v in bar.vertices]
         ys = [v.co.y for v in bar.vertices]
         zs = [v.co.z for v in bar.vertices]
         assert abs((min(xs) + max(xs)) / 2 - KP_LOCAL[1].x) < 1e-5, 'bar x does not match TR keypoint'
-        assert abs(max(ys) - KP_LOCAL[1].y) < 1e-5 and abs(max(zs) - KP_LOCAL[1].z) < 1e-5, 'bar end/front mismatch'
+        assert -1e-5 < max(ys) - KP_LOCAL[1].y < 5e-4 and abs(max(zs) - KP_LOCAL[1].z) < 1e-5, 'bar end/front mismatch'
         fm = parts['face'].materials[0]
         nd, lk = fm.node_tree.nodes, fm.node_tree.links
         bs = next(n for n in nd if n.type == 'BSDF_PRINCIPLED')
@@ -1776,6 +1777,8 @@ def fill_row(rng, parent, w, d, z, max_h, fullness):
 def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
+    if kind == 'sign':
+        return root, sign(rng, root, rng.choice(('screen', 'screen', 'strips', 'strips', 'exit', 'warning', 'badge'))), 0.3
     if kind == 'shelf':
         w, d, gap, n = rng.uniform(0.8, 1.6), rng.uniform(0.34, 0.5), rng.uniform(0.30, 0.46), rng.randint(2, 4)
         base, t = rng.uniform(0.06, 0.2), 0.025
@@ -1824,10 +1827,87 @@ def station(rng, kind):
     return root, w, d
 
 
+def glow_text(rng, parent, x, z, size, mat, chars, n, y):
+    text_on(rng, parent, x, y, z, size, mat)
+    o = parent.children[-1]
+    o.data.body = ''.join(rng.choice(chars) for _ in range(n))
+    return o
+
+
+def sign(rng, root, kind):
+    """One lit or printed thing that the first mixed model took for a panel. Never a single letter or digit on a square,
+    and light strips are always further apart or longer than a panel's. Front towards -y; returns its width."""
+    tone = rng.choice(((0.15, 0.55, 1.0), (0.1, 0.8, 1.0), (0.2, 1.0, 0.6), (0.9, 0.95, 1.0), (1.0, 0.5, 0.1)))
+    lit = lambda c, lo, hi: material('obj-sign-lit', c, emission=math.exp(rng.uniform(math.log(lo), math.log(hi))), roughness=0.4)
+    dark = rng.choice(case_mats)
+    if kind == 'screen':
+        w = rng.uniform(0.25, 1.1)
+        h, z = w * rng.uniform(0.55, 0.75), rng.uniform(0.3, 1.3)
+        back = lit(tuple(c * 0.06 for c in tone) if rng.random() < 0.75 else tuple(0.5 + 0.5 * c for c in tone), 0.5, 3)
+        o = boxes('obj-screen', [((0, 0, z), (w, 0.04, h), 0), ((0, -0.021, z), (w * 0.95, 0.002, h * 0.92), 1), ((0, 0.03, z / 2 - h / 4), (0.05, 0.04, z - h / 2), 0), ((0, 0.03, 0.01), (w * 0.5, 0.25, 0.02), 0)], [dark, back], root)
+        ink, rows = lit(tone, 1, 8), rng.randint(5, 16)
+        step = h * 0.84 / rows
+        for i in range(rows):
+            n = rng.randint(3, 22)
+            t = glow_text(rng, root, -w * 0.44, z + h * 0.42 - step * (i + 0.6), step * 0.8, ink, 'abcdefghikmnopqrstuvwxyz ._-=:/', n, -0.0235)
+            t.data.align_x = 'LEFT'
+        note_item(o, 'screen', 'lit', (0, -0.03, z), w)
+        return w
+    if kind == 'strips':
+        colour = rng.choice(((1.0, 0.25, 0.02), (1.0, 0.02, 0.02), (0.02, 0.15, 1.0), (0.6, 0.05, 1.0), (1.0, 0.9, 0.7)))
+        n, long, wide, up = rng.randint(1, 5), rng.uniform(0.3, 1.4), rng.uniform(0.008, 0.03), rng.random() < 0.6
+        gap, z0 = rng.uniform(0.22, 0.6), rng.uniform(0.05, 0.6)
+        lean = rng.choice((0, 0, rng.uniform(-0.7, 0.7)))
+        w = (n - 1) * gap + (0.1 if up else long)
+        o = boxes('obj-strip-wall', [((0, 0.02, 0.8), (w + 0.2, 0.03, 1.6), 0)], [dark], root)
+        mat = lit(colour, 4, 40)
+        for i in range(n):
+            at = ((i - (n - 1) / 2) * gap, -0.004, z0 + long / 2) if up else (0, -0.004, z0 + i * gap * 0.6)
+            boxes('obj-strip', [((0, 0, 0), (wide, 0.008, long) if up else (long, 0.008, wide), 0)], [mat], root, at, (0, lean, 0))
+        note_item(o, 'strips', 'lit', (0, -0.01, z0 + (long / 2 if up else 0)), max(0.25, min(w, 0.6)))
+        return w + 0.2
+    if kind == 'exit':
+        w, z = rng.uniform(0.25, 0.5), rng.uniform(0.9, 2.2)
+        h = w * rng.uniform(0.38, 0.5)
+        green, white = lit((0.0, 0.45, 0.12), 0.8, 6), lit((0.8, 1.0, 0.85), 1, 8)
+        run = [((-0.33 * w, 0.18 * h), 0.06, 0.12), ((-0.33 * w, 0.0), 0.05, 0.28), ((-0.37 * w, -0.24 * h), 0.04, 0.26), ((-0.27 * w, -0.22 * h), 0.04, 0.22), ((-0.12 * w, 0.0), 0.03, 0.75)]
+        o = boxes('obj-exit', [((0, 0, z), (w, 0.03, h), 0), ((0, 0.02, z / 2), (0.03, 0.02, z), 2)] + [((x, -0.016, z + y), (a * w, 0.002, b * h), 1) for (x, y), a, b in run], [green, white, dark], root)
+        glow_text(rng, root, 0.2 * w, z, h * 0.5, white, 'EXITSOR', 4, -0.0165)
+        note_item(o, 'exit sign', 'lit', (0, -0.02, z), w)
+        return w
+    if kind == 'warning':
+        w, z = rng.uniform(0.12, 0.45), rng.uniform(0.35, 1.2)
+        h, n = w * rng.uniform(0.6, 2.6), rng.randint(3, 6)
+        red, white = material('obj-sign-red', (0.6, 0.02, 0.02), roughness=0.5), card_mat
+        base, ink = (red, white) if rng.random() < 0.6 else (white, red)
+        parts = [((0, 0, z), (w, 0.01, h), 0), ((0, 0.02, z / 2), (0.04, 0.02, z), 2)]
+        if rng.random() < 0.5:
+            parts += [((0, -0.006, z - h / 2 + h * (i + 0.5) / n), (w * 0.98, 0.002, h / n * 0.5), 1) for i in range(n)]
+        else:
+            parts.append(((0, -0.006, z + h * 0.18), (w * 0.8, 0.002, h * 0.3), 1))
+            text_on(rng, root, 0, -0.0065, z - h * 0.2, w * 0.2, ink)
+        o = boxes('obj-warning', parts, [base, ink, prop_mats['metal_rack']], root)
+        note_item(o, 'warning sign', 'red', (0, -0.01, z), w)
+        return w
+    side, z = rng.uniform(0.12, 0.4), rng.uniform(0.4, 1.3)
+    banner, (family, mat) = obj_colour(rng, 0.5)[1], obj_colour(rng, 1.0)
+    boxes('obj-banner', [((side, 0, z), (side * 4, 0.01, side * 1.5), 0), ((side, 0.02, z / 2), (0.04, 0.02, z), 1)], [banner, prop_mats['metal_rack']], root)
+    o = cylinder('obj-badge', (0, -0.007, z), side / 2, 0.003, card_mat, root, rotation=(math.pi / 2, 0, 0))
+    cylinder('obj-badge-disc', (0, -0.010, z), side * 0.44, 0.003, mat, root, rotation=(math.pi / 2, 0, 0))
+    for i in range(rng.randint(3, 6)):
+        t = rng.uniform(0, math.pi)
+        boxes('obj-badge-mark', [((0, 0, 0), (side * rng.uniform(0.15, 0.5), 0.002, side * 0.05), 0)], [card_mat], root, (rng.uniform(-0.12, 0.12) * side, -0.0125, z + rng.uniform(-0.2, 0.2) * side), (0, t, 0))
+    text_on(rng, root, side * 1.7, -0.006, z, side * 0.5, card_mat)
+    note_item(o, 'badge', family, (0, -0.01, 0), side)
+    return side * 4
+
+
 def object_scene(rng, index, room):
     """Objects in a room or on open floor, plus lit robots in every second scene. Fills objs and returns pending."""
     objs.update(items=[], stations=[], robots=[])
     pending, kinds = [], ['shelf', 'table', 'cases', 'cases', 'floor']
+    if SIGNS:
+        kinds = ['sign'] * 6 + kinds[:3]
     n = rng.randint(3, 6)
     row = rng.randint(2, 4) if room else 0  # this many along the back wall
     x = rng.uniform(-4.5, -2.0)
