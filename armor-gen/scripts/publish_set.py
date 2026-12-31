@@ -85,9 +85,10 @@ def main() -> None:
             if (data / f"READY-{old.parent.name.removeprefix('set')}.json").exists():
                 pinned |= {(str(Path(x).relative_to(data).parent.parent), int(Path(x).stem)) for x in old.read_text().split()}
         left_out[k] = len(pinned - set(v))  # replaced by a new look or failing a newer rule
-        if k == 'val_hard':
-            if pinned:
-                items[k] = sorted(pinned)
+        fixed = {q for q in pinned if (q[0].split('/')[0] if '/' in q[0] else '') in a.parts}
+        if k == 'val_hard' or (k == 'val' and fixed and '' not in a.parts):
+            # Once published in this look, a validation list never changes again.
+            items[k] = sorted(fixed) or v
             held_back[k] = 0
             continue
         out = balance(v, classes, pinned)

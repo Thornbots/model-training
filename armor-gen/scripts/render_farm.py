@@ -55,8 +55,13 @@ def chunk_order(splits, size, first_train, first_val, first_gate):
     return head + interleave([mixed[:cut], evals]) + mixed[cut:] + left[k:] + tests
 
 
-def weave_hard(pending, share):
-    """Put the match-hard test sets early and make x_match_hard `share` of the coming training chunks."""
+CATCH_UP = 0.8  # x_match_hard's share of new chunks while it is below its overall share
+
+
+def weave_hard(pending, share, done=()):
+    """Put the match-hard test sets early and bring x_match_hard to `share` of all training chunks."""
+    train = [c for c in done if role(c[0], c[1]) in ('train', 'test')]
+    n_hard, n_train = sum(c[0] == 'x_match_hard' for c in train), len(train)
     hard = [c for c in pending if c[0] == 'x_match_hard']
     tests = [c for c in pending if c[0] in ('val_hard', 'gate_hard')]
     tests = [c for pair in zip_longest(*([c for c in tests if c[0] == n] for n in ('val_hard', 'gate_hard'))) for c in pair if c]
@@ -65,12 +70,14 @@ def weave_hard(pending, share):
     for c in rest:
         out.append(c)
         if role(c[0], c[1]) in ('train', 'test'):
-            credit += share / (1 - share)
+            n_train += 1
+            rate = CATCH_UP if n_hard < share * n_train else share
+            credit += rate / (1 - rate)
         if tests:
             out.append(tests.pop(0))
         while credit >= 1 and hard:
             out.append(hard.pop(0))
-            credit -= 1
+            credit, n_hard, n_train = credit - 1, n_hard + 1, n_train + 1
     return out + tests + hard
 
 
@@ -94,7 +101,7 @@ class Farm:
                 self.done[r['split'], r['start']] = r
         manifest = json.loads((self.root / 'build/manifest.json').read_text())
         self.all = chunk_order(manifest['splits'], a.chunk, a.first_train, a.first_val, a.first_gate)
-        self.pending = weave_hard([c for c in self.all if c[:2] not in self.done], a.hard_share)
+        self.pending = weave_hard([c for c in self.all if c[:2] not in self.done], a.hard_share, self.done)
         self.running = {}  # chunk -> [(host, start time)]
         self.fail = defaultdict(int)  # failures in a row
         self.resume = {}  # machine -> when it may work again

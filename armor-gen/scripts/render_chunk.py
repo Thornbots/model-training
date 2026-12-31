@@ -24,6 +24,7 @@ def main() -> None:
     p.add_argument('--device', required=True)
     p.add_argument('--threads', type=int, default=3)
     p.add_argument('--nice', type=int, default=0)
+    p.add_argument('--min-free-gb', type=float, default=11.0)
     a = p.parse_args()
     if a.nice:
         os.nice(a.nice)
@@ -33,8 +34,8 @@ def main() -> None:
     final, tmp = a.work / 'chunks' / name, a.work / 'chunks' / f'{name}.{os.getpid()}.tmp'
     if final.is_dir():
         return
-    if shutil.disk_usage(a.work).free < 11e9:
-        raise SystemExit('under 11 GB free')
+    if shutil.disk_usage(a.work).free < a.min_free_gb * 1e9:
+        raise SystemExit(f'under {a.min_free_gb:g} GB free')
     tmp.mkdir(parents=True)
     logs = a.work / 'logs'
     logs.mkdir(exist_ok=True)

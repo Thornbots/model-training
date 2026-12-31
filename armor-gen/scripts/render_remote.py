@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Render from the tail of the given splits on a machine the hub cannot reach, upload each chunk
-to the hub's inbox and merge it there. Stops at --until (HH:MM) or when <work>/STOP exists."""
+to the hub's inbox and merge it there. The local copy goes only after every file's checksum matches
+on the hub. Stops at --until (HH:MM), below --min-free-gb, or when <work>/STOP exists."""
 import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -26,6 +28,7 @@ def main() -> None:
     p.add_argument('--split', nargs='+', default=['x_std=0.6', 'x_match_hard=0.4'], metavar='NAME=SHARE')
     p.add_argument('--size', type=int, default=100)
     p.add_argument('--until', required=True)
+    p.add_argument('--min-free-gb', type=float, default=11.0)
     a = p.parse_args()
     h = json.loads(a.config.read_text())
     work = Path(h['work'])
@@ -42,6 +45,10 @@ def main() -> None:
     lock, up, started, t0, n = threading.Lock(), threading.Lock(), now().isoformat(timespec='seconds'), time.time(), [0]
 
     def stop():
+        free = shutil.disk_usage(work).free / 1e9
+        if free < a.min_free_gb:
+            print(now().isoformat(timespec='seconds'), f'STOP: {free:.1f} GB free', flush=True)
+            return True
         return now() > end_at or (work / 'STOP').exists()
 
     def worker():
@@ -54,13 +61,16 @@ def main() -> None:
             tag, t = f'{split}_{start:06d}', time.time()
             try:
                 subprocess.run([h['python'], work / 'gen/scripts/render_chunk.py', '--work', work, '--split', split, '--start', str(start),
-                                '--end', str(start + a.size), *(x for k in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice')
+                                '--end', str(start + a.size), '--min-free-gb', str(a.min_free_gb), *(x for k in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice')
                                                                for x in (f'--{k}', str(h[k])))], check=True, capture_output=True, text=True)
                 dt = time.time() - t
                 box = f'{a.hub_root}/farm/inbox/{tag}.{a.host}'
                 with up:
                     subprocess.run(['ssh', '-n', a.hub, f'mkdir -p {box}'], check=True, capture_output=True, text=True)
                     subprocess.run(['rsync', '-a', f'{work}/chunks/{tag}/', f'{a.hub}:{box}/'], check=True, capture_output=True, text=True)
+                    differ = subprocess.run(['rsync', '-anc', '--out-format=%n', f'{work}/chunks/{tag}/', f'{a.hub}:{box}/'], check=True, capture_output=True, text=True).stdout
+                    if any(x and not x.endswith('/') for x in differ.splitlines()):
+                        raise subprocess.CalledProcessError(1, 'checksum', stderr=f'{tag}: checksums differ on the hub')
                     cmd = ['python3', f'{a.hub_root}/armor-gen-src/scripts/render_farm.py', '--root', a.hub_root, '--hosts', f'{a.hub_root}/hosts.json',
                            '--ingest', f'{tag}.{a.host}', '--seconds', f'{dt:.1f}', *(['--push', a.push] if a.push else [])]
                     subprocess.run(['ssh', '-n', a.hub, shlex.join(cmd)], check=True, capture_output=True, text=True)

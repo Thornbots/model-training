@@ -14,12 +14,19 @@ class Queue(unittest.TestCase):
         chunks = chunk_order(SPLITS, 100, 3000, 900, 200)
         self.assertEqual(len(chunks), sum(-(-s['count'] // 100) for s in SPLITS))
         left = chunks[120:]
-        queue = weave_hard(left, 0.4)
+        queue = weave_hard(left, 0.4, [('x_match_hard', i) for i in range(4)] + [('x_std', i) for i in range(6)])
         self.assertEqual(sorted(queue), sorted(left))
         self.assertTrue({('val_hard', 700, 800), ('gate_hard', 700, 800)} <= set(queue[:45]))
         train = [c for c in queue[:200] if role(c[0], c[1]) in ('train', 'test')]
         self.assertAlmostEqual(sum(c[0] == 'x_match_hard' for c in train) / len(train), 0.4, delta=0.02)
 
+
+    def test_hard_catches_up_then_settles(self):
+        left = chunk_order(SPLITS, 100, 3000, 900, 200)[150:]
+        done = [('x_std', i) for i in range(140)] + [('x_match_hard', 0)]
+        queue = [c for c in weave_hard(left, 0.4, done) if role(c[0], c[1]) in ('train', 'test')]
+        self.assertAlmostEqual(sum(c[0] == 'x_match_hard' for c in queue[:60]) / 60, 0.8, delta=0.03)
+        self.assertAlmostEqual((1 + sum(c[0] == 'x_match_hard' for c in queue[:400])) / 541, 0.4, delta=0.02)
 
     def test_machine_rests_then_returns(self):
         farm = Farm.__new__(Farm)
