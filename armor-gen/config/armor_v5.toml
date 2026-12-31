@@ -1,0 +1,392 @@
+# armor-gen configuration for the 2027 LED armor panels (armor v5).
+# ${VAR} expands from the environment (see run_armor_v5.sh).
+# Panel facts: RoboMaster 2027 building specification V1.1.0 drawings and photos, via the unofficial
+# github.com/Nathan-Metko-UMN/rm2027-armor-cad (about +/-0.3 mm). See docs/armor-v5.md.
+
+[geometry]
+# Keypoints: centres of the end LEDs of the straight left/right border columns.
+# armor_geometry.yaml on the robot must use the same two numbers.
+light_bar_spacing_m = 0.10931   # 17 x 6.43 mm
+light_bar_length_m = 0.08359    # 13 x 6.43 mm
+light_bar_width_m = 0.010       # unused: LED panels have no light bars
+light_bar_depth_m = 0.008       # unused
+plate_width_m = 0.141
+plate_height_m = 0.125
+plate_thickness_m = 0.022
+face_width_m = 0.1165           # window quad; its edges sit behind the housing lip
+face_height_m = 0.1014
+face_offset_m = 0.0             # panel origin = window = LED plane
+# Border LEDs plus 5 mm: 59.655 x 53.225 mm half size.
+label_box_half_height_m = 0.053225
+label_box_margin_m = 0.005
+
+[geometry.led_panel]
+pitch_mm = 6.43
+cols = 18
+rows = 16
+window_recess_mm = 2.5
+
+# Official patterns of the robots, top row first. Base and outpost are left out on purpose:
+# the field shows the sentry none, and the build rejects patterns no class uses.
+# The 64 border LEDs are always lit and not drawn here.
+[geometry.led_panel.patterns]
+"1" = [
+  "..................",
+  "..................",
+  "........###.......",
+  ".......####.......",
+  "......#####.......",
+  ".....######.......",
+  ".....##.###.......",
+  "........###.......",
+  "........###.......",
+  "........###.......",
+  "........###.......",
+  "........###.......",
+  "........###.......",
+  "........###.......",
+  "..................",
+  "..................",
+]
+"3" = [
+  "..................",
+  "..................",
+  "......######......",
+  ".....########.....",
+  ".....##....##.....",
+  "...........##.....",
+  "...........##.....",
+  ".......#####......",
+  ".......#####......",
+  "...........##.....",
+  "...........##.....",
+  ".....##....##.....",
+  ".....########.....",
+  "......######......",
+  "..................",
+  "..................",
+]
+"4" = [
+  "..................",
+  "..................",
+  "...........##.....",
+  "..........###.....",
+  ".........####.....",
+  "........#####.....",
+  ".......##.###.....",
+  "......##..###.....",
+  ".....##...###.....",
+  "....##....###.....",
+  "....##########....",
+  "....##########....",
+  "..........###.....",
+  "..........###.....",
+  "..................",
+  "..................",
+]
+"7" = [
+  "..................",
+  "..................",
+  ".....########.....",
+  ".....########.....",
+  ".....########.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..........###.....",
+  "..................",
+  "..................",
+]
+
+# 8-class contract (target_selector): 0-3 blue, 4-7 red. "4" takes the old "2" slot.
+[[classes]]
+id = 0
+name = "blue_1"
+team = "blue"
+robot = "hero"
+[[classes]]
+id = 1
+name = "blue_4"
+team = "blue"
+robot = "engineer"
+[[classes]]
+id = 2
+name = "blue_3"
+team = "blue"
+robot = "infantry"
+[[classes]]
+id = 3
+name = "blue_7"
+team = "blue"
+robot = "sentry"
+[[classes]]
+id = 4
+name = "red_1"
+team = "red"
+robot = "hero"
+[[classes]]
+id = 5
+name = "red_4"
+team = "red"
+robot = "engineer"
+[[classes]]
+id = 6
+name = "red_3"
+team = "red"
+robot = "infantry"
+[[classes]]
+id = 7
+name = "red_7"
+team = "red"
+robot = "sentry"
+
+[teams.blue]
+light_bar_rgb = [0.02, 0.22, 1.0]
+[teams.red]
+light_bar_rgb = [1.0, 0.07, 0.01]
+
+[face_sets.led]
+style = "led"
+emission_strength = [15.0, 220.0]   # dot radiance range, log-uniform per robot
+[face_sets.led.images]               # robot -> pattern
+hero = "1"
+engineer = "4"
+infantry = "3"
+sentry = "7"
+
+# Armor mounts copied from sim urdf/sentry_v2/sentry_v2.urdf (armor_Nlink).
+[[mounts.sentry_v2]]
+name = "armor_0"
+xyz = [0.204139959, 0.150682952, 0.148603392]
+rpy = [0.0, -0.261799339, 0.635864487]
+[[mounts.sentry_v2]]
+name = "armor_1"
+xyz = [-0.148299431, 0.200910863, 0.25248797]
+rpy = [0.0, -0.261797504, 2.206660314]
+[[mounts.sentry_v2]]
+name = "armor_2"
+xyz = [-0.204139942, -0.150683009, 0.148603318]
+rpy = [0.0, -0.261796504, -2.505724829]
+[[mounts.sentry_v2]]
+name = "armor_3"
+xyz = [0.148299403, -0.200910883, 0.252487973]
+rpy = [0.0, -0.261799535, -0.934934345]
+
+[assets]
+sim = "${ARMOR_SIM}"
+[assets.hdri]
+train = "${ARMOR_HDRI}/train_all"
+heldout = "${ARMOR_HDRI}/val"
+
+[tools]
+blender = "${BLENDER}"
+python = "${ARMOR_PYTHON}"
+
+[render]
+out_dir = "${ARMOR_OUT}"
+width = 960
+height = 540
+samples = 6
+views_per_scene = 4
+device = "METAL"   # scripts/render_farm.py overrides it per machine
+chunk_size = 100
+workers = 4
+threads_per_worker = 3
+face_mix = { led = 1.0 }
+noise_args = ["--wb", "0.95", "1.06", "--green-max", "1.03"]   # keep red from amber and blue from turquoise
+
+# Profiles: unset knobs keep v8's behaviour (render_v8.py).
+[profiles.std]
+[profiles.bright]
+bright = true
+[profiles.hard]
+hard = true
+[profiles.bright_hard]
+bright = true
+hard = true
+[profiles.neg]
+off_panels = true
+[profiles.val]
+hdri = "heldout"
+heldout = true
+
+# Extra training images past the first 13,500: new seeds, harder cases.
+[profiles.x_far]                 # hard + most panels at 3 to 8 m
+hard = true
+distance_bands = [[0.15, 1.2, 3.0], [1.0, 3.0, 8.0]]
+orbit_bands = [[0.20, 1.1, 3.0], [1.0, 3.0, 8.0]]
+[profiles.x_steep]               # bright + hard + steep angles
+bright = true
+hard = true
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+[profiles.x_confuse]             # bright + look-alike pairs with strong LEDs and strong light
+bright = true
+confusable = true
+led_strength = [40.0, 320.0]
+exposure_offset = [0.0, 0.9]
+
+# What the sentry sees in a match, 2 to 4 difficulties per image. Separate held-out val and gate.
+[profiles.x_match_hard]
+bright = true
+match_hard = true
+led_strength = [30.0, 260.0]
+[profiles.match_hard_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+match_hard = true
+led_strength = [30.0, 260.0]
+
+# Plain coloured bins, cloths and labelled cases the first v5 models took for panels.
+[profiles.x_objects]
+bright = true
+objects = true
+led_strength = [30.0, 260.0]
+[profiles.objects_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+led_strength = [30.0, 260.0]
+
+# The same objects in rooms blown out to white. White balance and gain stay near 1, so white stays white.
+[profiles.x_objects_bright]
+bright = true
+objects = true
+overexposed = true
+led_strength = [30.0, 260.0]
+noise_args = ["--wb", "1.0", "1.0", "--gain", "1.0", "1.04"]
+[profiles.objects_bright_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+overexposed = true
+led_strength = [30.0, 260.0]
+noise_args = ["--wb", "1.0", "1.0", "--gain", "1.0", "1.04"]
+[profiles.x_fours]               # std with more blue 4 and red 4, which match-hard shows less
+favour_classes = [1, 5]
+
+# Release gate: held-out HDRIs and scenes, deliberately harder than training.
+# Keep these values fixed so every face is gated on the same test.
+[profiles.gate]
+hdri = "heldout"
+heldout = true
+hard = true
+distance_bands = [[0.10, 0.6, 1.5], [0.40, 1.5, 4.0], [1.0, 4.0, 9.5]]  # v8 hard: 0.24/0.56/1.0 up to 8.8 m
+orbit_distance_max_m = 9.5       # v8 hard 8.6
+rig_yaw_jitter_rad = 1.10        # v8 0.55: steeper panel angles
+rig_pitch_jitter_rad = 0.40      # v8 0.28 (roll 0.18 -> 0.26)
+motion_blur_p = 0.50             # v8 0.22
+motion_blur_scale = 1.8
+exposure_offset = [-0.9, 0.7]    # EV added to v8's per-regime exposure
+occluder_p = 0.45                # v8 hard 0.32
+glare_light_p = 0.55             # v8 hard 0.45
+noise_args = ["--blur-p", "0.40"]  # v8 0.24
+
+# Mirrors v3: 13,500 training-profile images -> 12,000 train + 1,500 test
+# (scene-grouped), 1,500 held-out val, plus the 1,500-image gate.
+[[splits]]
+name = "std"
+profile = "std"
+count = 3000
+seed = 4101
+[[splits]]
+name = "bright"
+profile = "bright"
+count = 3000
+seed = 4102
+[[splits]]
+name = "hard"
+profile = "hard"
+count = 3000
+seed = 4103
+[[splits]]
+name = "bright_hard"
+profile = "bright_hard"
+count = 3000
+seed = 4104
+[[splits]]
+name = "neg"
+profile = "neg"
+count = 1500
+seed = 4105
+[[splits]]
+name = "val"
+profile = "val"
+count = 1500
+seed = 4106
+[[splits]]
+name = "gate"
+profile = "gate"
+count = 1500
+seed = 4107
+
+# Open-ended: the farm interleaves these after the splits above and stops when told.
+[[splits]]
+name = "x_std"
+profile = "std"
+count = 15600
+seed = 4201
+[[splits]]
+name = "x_far"
+profile = "x_far"
+count = 15600
+seed = 4202
+[[splits]]
+name = "x_steep"
+profile = "x_steep"
+count = 14400
+seed = 4203
+[[splits]]
+name = "x_confuse"
+profile = "x_confuse"
+count = 14400
+seed = 4204
+[[splits]]
+name = "x_match_hard"
+profile = "x_match_hard"
+count = 40000
+seed = 4205
+[[splits]]
+name = "val_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 4206
+[[splits]]
+name = "gate_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 4207
+[[splits]]
+name = "x_objects"
+profile = "x_objects"
+count = 2000
+seed = 4208
+[[splits]]
+name = "val_objects"
+profile = "objects_heldout"
+count = 200
+seed = 4209
+[[splits]]
+name = "x_objects_bright"
+profile = "x_objects_bright"
+count = 500
+seed = 4210
+[[splits]]
+name = "val_objects_bright"
+profile = "objects_bright_heldout"
+count = 60
+seed = 4211
+[[splits]]
+name = "x_fours"
+profile = "x_fours"
+count = 5000
+seed = 4212

@@ -5,6 +5,7 @@ vignette, gain-64 read/shot noise with coarse chroma grain, then JPEG at q 52-92
 Geometry is unchanged, so labels stay valid. Deterministic per image index.
 """
 import argparse
+import json
 import os
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -22,13 +23,18 @@ def motion_kernel(k: int, angle_deg: float) -> np.ndarray:
     return ker / s if s > 1e-6 else np.eye(k, dtype=np.float32) / k
 
 
-def process(path: Path, seed: int, blur_p: float) -> None:
+def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] = (0.90, 1.12), green_max: float = 0.0,
+            gain_range: tuple[float, float] = (0.86, 1.14)) -> None:
     rng = np.random.default_rng(seed * 100000 + int(path.stem))
     image = cv2.imread(str(path))
     if image is None:
         raise FileNotFoundError(path)
     image = image.astype(np.float32)
     h, w = image.shape[:2]
+    extra = {}  # set by the match-hard profile: noise gain, contrast and haze
+    sidecar = path.parent.parent / 'truth' / f'{path.stem}.json'
+    if sidecar.exists():
+        extra = json.loads(sidecar.read_text()).get('match_hard', {}).get('sensor') or {}
     cy, cx = h / 2.0, w / 2.0
     yg, xg = np.ogrid[:h, :w]
     vignette = np.clip((((xg - cx) / cx) ** 2 + ((yg - cy) / cy) ** 2) / 2.0, 0.0, 1.0).astype(np.float32)
@@ -45,16 +51,20 @@ def process(path: Path, seed: int, blur_p: float) -> None:
         ch = 2 if rng.random() < 0.5 else 0
         image[:, :, ch] = np.roll(image[:, :, ch], (1 if ch == 2 else -1) * shift, axis=1)
 
-    wb = rng.uniform(0.90, 1.12, size=(1, 1, 3)).astype(np.float32)
+    wb = rng.uniform(*wb_range, size=(1, 1, 3)).astype(np.float32)
+    if green_max:  # BGR: keep blue LEDs from turning turquoise
+        wb[..., 1] = np.minimum(wb[..., 1], green_max * wb[..., 0])
     gamma = float(rng.uniform(0.90, 1.18))
-    gain = float(rng.uniform(0.86, 1.14))
+    gain = float(rng.uniform(*gain_range))
     image = 255.0 * np.power(np.clip(image / 255.0, 0.0, 1.0), gamma) * wb * gain
 
     if rng.random() < 0.45:
         image = image * (1.0 - float(rng.uniform(0.10, 0.30)) * vignette)[:, :, None]
 
+    if extra:
+        image = image * extra['contrast'] + extra['lift']
     if rng.random() < 0.85:
-        read_sig = float(rng.uniform(1.4, 4.2))
+        read_sig = float(rng.uniform(1.4, 4.2)) * extra.get('noise', 1.0)
         shot = float(rng.uniform(0.03, 0.09))
         sigma = np.sqrt(read_sig ** 2 + shot * np.clip(image, 0.0, 255.0))
         image = image + rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma
@@ -75,12 +85,15 @@ def main() -> None:
     p.add_argument('dataset', type=Path, help='split directory containing images/')
     p.add_argument('--seed', type=int, required=True)
     p.add_argument('--blur-p', type=float, default=0.24, help='probability of Gaussian or motion blur (v8: 0.24)')
+    p.add_argument('--wb', type=float, nargs=2, default=(0.90, 1.12), help='per-channel white-balance gain range')
+    p.add_argument('--green-max', type=float, default=0.0, help='largest green gain relative to blue (0: no limit)')
+    p.add_argument('--gain', type=float, nargs=2, default=(0.86, 1.14), help='overall gain range, applied after clipping')
     p.add_argument('--workers', type=int, default=os.cpu_count() or 4)
     a = p.parse_args()
     cv2.setNumThreads(1)
     paths = sorted((a.dataset / 'images').glob('*.jpg'))
     with ProcessPoolExecutor(max_workers=a.workers) as pool:
-        list(pool.map(_job, [(pt, a.seed, a.blur_p) for pt in paths], chunksize=32))
+        list(pool.map(_job, [(pt, a.seed, a.blur_p, tuple(a.wb), a.green_max, tuple(a.gain)) for pt in paths], chunksize=32))
     print(f'[sensor_noise] {a.dataset.name}: {len(paths)} images')
 
 

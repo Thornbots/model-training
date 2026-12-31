@@ -39,6 +39,54 @@ pub struct Geometry {
     pub label_box_margin_m: f64,
     #[serde(default)]
     pub frame_cad: Option<FrameCad>,
+    /// 2027 LED panel: replaces the plate, face images and light bars.
+    #[serde(default)]
+    pub led_panel: Option<LedPanel>,
+}
+
+/// LED dot grid behind a recessed window. The panel origin is the window centre;
+/// `light_bar_spacing_m`/`length_m` span the straight border columns' end LEDs.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedPanel {
+    pub pitch_mm: f64,
+    pub cols: usize,
+    pub rows: usize,
+    /// Housing front surface in front of the window.
+    pub window_recess_mm: f64,
+    /// Bitmap per pattern, one string per row from the top, '#' is a lit LED (border excluded).
+    pub patterns: BTreeMap<String, Vec<String>>,
+}
+
+impl LedPanel {
+    /// Border LED centres in mm, panel frame; corner LEDs are pulled one pitch-fraction inward.
+    pub fn border_mm(&self) -> Vec<[f64; 2]> {
+        let (cx, cy) = ((self.cols as f64 - 1.0) / 2.0, (self.rows as f64 - 1.0) / 2.0);
+        let mut out = vec![];
+        for r in 0..self.rows {
+            for c in 0..self.cols {
+                let (ec, er) = (c == 0 || c == self.cols - 1, r == 0 || r == self.rows - 1);
+                if !(ec || er) {
+                    continue;
+                }
+                let pull = if ec && er { 0.5 } else { 0.0 };
+                let (x, y) = (c as f64 - cx, cy - r as f64);
+                out.push([(x - pull * x.signum()) * self.pitch_mm, (y - pull * y.signum()) * self.pitch_mm]);
+            }
+        }
+        out
+    }
+
+    /// Lit LED centres of a pattern in mm, panel frame, without the border.
+    pub fn pattern_mm(&self, name: &str) -> Vec<[f64; 2]> {
+        let (cx, cy) = ((self.cols as f64 - 1.0) / 2.0, (self.rows as f64 - 1.0) / 2.0);
+        let rows = &self.patterns[name];
+        rows.iter()
+            .enumerate()
+            .flat_map(|(r, line)| line.chars().enumerate().filter(|(_, ch)| *ch == '#').map(move |(c, _)| (r, c)))
+            .map(|(r, c)| [(c as f64 - cx) * self.pitch_mm, (cy - r as f64) * self.pitch_mm])
+            .collect()
+    }
 }
 
 /// Optional CAD frame (OBJ, millimetres) remapped into the panel frame.
@@ -73,8 +121,9 @@ pub struct TeamSpec {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaceSet {
+    #[serde(default)]
     pub dir: String,
-    /// "printed" (lit by the scene) or "emissive" (screen that glows).
+    /// "printed" (lit by the scene), "emissive" (screen that glows) or "led" (dot grid, `images` name patterns).
     pub style: String,
     /// Emission strength range for "emissive" faces, sampled per scene.
     #[serde(default)]
@@ -119,6 +168,9 @@ pub struct RenderSettings {
     pub threads_per_worker: u32,
     /// Fraction of panels per face set, e.g. { sticker = 1.0 }.
     pub face_mix: BTreeMap<String, f64>,
+    /// Sensor-noise arguments for every split.
+    #[serde(default)]
+    pub noise_args: Vec<String>,
 }
 
 /// Scene randomisation knobs. Unset values keep the v8 behaviour.
@@ -154,6 +206,30 @@ pub struct Profile {
     pub occluder_p: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glare_light_p: Option<f64>,
+    /// Camera distances of the views after the first, same form as `distance_bands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit_bands: Option<Vec<[f64; 3]>>,
+    /// Extra share of scenes whose main target is a bare panel on a stand, turned by `rig_yaw_jitter_rad`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_share: Option<f64>,
+    /// Put look-alike numbers (1/7, 3/4), often in the other colour, in the same scene.
+    #[serde(default)]
+    pub confusable: bool,
+    /// Match-like hard views: far, turned, blurred, covered and badly lit panels in combination.
+    #[serde(default)]
+    pub match_hard: bool,
+    /// Plain coloured venue objects on shelves, tables and stacks; lit robots in half the scenes.
+    #[serde(default)]
+    pub objects: bool,
+    /// Objects views with 7 to 36% of the frame at full white.
+    #[serde(default)]
+    pub overexposed: bool,
+    /// Class ids shown by the main robot in three of four scenes, to even out the class shares.
+    #[serde(default)]
+    pub favour_classes: Vec<u32>,
+    /// Overrides the LED face set's `emission_strength`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub led_strength: Option<[f64; 2]>,
     /// Extra arguments for the sensor-noise script.
     #[serde(default)]
     pub noise_args: Vec<String>,
@@ -213,7 +289,32 @@ impl Config {
                 bail!("geometry.{name} must be in (0, 1) m, got {v}");
             }
         }
-        if g.face_width_m / 2.0 > g.light_bar_spacing_m / 2.0 - g.light_bar_width_m / 2.0 {
+        if let Some(led) = &g.led_panel {
+            let (w, h) = (
+                (led.cols - 1) as f64 * led.pitch_mm / 1000.0,
+                (led.rows - 3) as f64 * led.pitch_mm / 1000.0,
+            );
+            if (g.light_bar_spacing_m - w).abs() > 1e-5 || (g.light_bar_length_m - h).abs() > 1e-5 {
+                bail!("geometry: keypoint spacing/length must be the straight border columns' ends, {w} x {h} m");
+            }
+            for (name, rows) in &led.patterns {
+                let inner = rows.iter().enumerate().all(|(r, l)| {
+                    l.len() == led.cols
+                        && l.char_indices().all(|(c, ch)| match ch {
+                            '.' => true,
+                            '#' => r > 0 && r + 1 < led.rows && c > 0 && c + 1 < led.cols,
+                            _ => false,
+                        })
+                });
+                if rows.len() != led.rows || !inner {
+                    bail!(
+                        "led_panel.patterns.{name} must be {} rows of {} '.'/'#', border left empty",
+                        led.rows,
+                        led.cols
+                    );
+                }
+            }
+        } else if g.face_width_m / 2.0 > g.light_bar_spacing_m / 2.0 - g.light_bar_width_m / 2.0 {
             bail!("geometry: face overlaps the light bars");
         }
         let mut ids: Vec<u32> = self.classes.iter().map(|c| c.id).collect();
@@ -227,11 +328,30 @@ impl Config {
             }
         }
         for (name, set) in &self.face_sets {
-            if set.style != "printed" && set.style != "emissive" {
-                bail!("face_sets.{name}.style must be printed or emissive");
+            if !["printed", "emissive", "led"].contains(&set.style.as_str()) {
+                bail!("face_sets.{name}.style must be printed, emissive or led");
             }
-            if set.style == "emissive" && set.emission_strength.is_none() {
-                bail!("face_sets.{name}: emissive faces need emission_strength");
+            if set.style != "printed" && set.emission_strength.is_none() {
+                bail!("face_sets.{name}: {} faces need emission_strength", set.style);
+            }
+            if set.style == "led" {
+                let led = g
+                    .led_panel
+                    .as_ref()
+                    .with_context(|| format!("face_sets.{name}: led faces need geometry.led_panel"))?;
+                for c in &self.classes {
+                    let pattern = self.face_name(name, c)?;
+                    if !led.patterns.contains_key(pattern) {
+                        bail!("face_sets.{name}: unknown pattern {pattern}");
+                    }
+                }
+                if let Some(extra) = led
+                    .patterns
+                    .keys()
+                    .find(|p| !self.classes.iter().any(|c| self.face_name(name, c).ok() == Some(p)))
+                {
+                    bail!("led_panel.patterns.{extra}: no class shows it, and unlabelled patterns are not allowed");
+                }
             }
         }
         let mix: f64 = self.render.face_mix.values().sum();
@@ -252,7 +372,7 @@ impl Config {
             if !self.assets.hdri.contains_key(hdri) {
                 bail!("profile {} uses unknown hdri set {hdri}", s.profile);
             }
-            if let Some(bands) = &p.distance_bands {
+            for bands in [&p.distance_bands, &p.orbit_bands].into_iter().flatten() {
                 let mut last = 0.0;
                 for b in bands {
                     if b[0] <= last || b[1] <= 0.0 || b[2] <= b[1] {
@@ -268,14 +388,18 @@ impl Config {
         Ok(())
     }
 
-    /// Face image for a class in a face set: class name first, then robot.
-    pub fn face_image(&self, set: &str, class: &ClassSpec) -> Result<PathBuf> {
+    /// Image file or LED pattern name for a class: class name first, then robot.
+    pub fn face_name(&self, set: &str, class: &ClassSpec) -> Result<&str> {
         let fs = self.face_sets.get(set).with_context(|| format!("unknown face set {set}"))?;
-        let file = fs
-            .images
+        fs.images
             .get(&class.name)
             .or_else(|| fs.images.get(&class.robot))
-            .with_context(|| format!("face set {set} has no image for {} / {}", class.name, class.robot))?;
-        Ok(self.path(&fs.dir)?.join(file))
+            .map(String::as_str)
+            .with_context(|| format!("face set {set} has no image for {} / {}", class.name, class.robot))
+    }
+
+    /// Face image path for a class in a printed or emissive face set.
+    pub fn face_image(&self, set: &str, class: &ClassSpec) -> Result<PathBuf> {
+        Ok(self.path(&self.face_sets[set].dir)?.join(self.face_name(set, class)?))
     }
 }

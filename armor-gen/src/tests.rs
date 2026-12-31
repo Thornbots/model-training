@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::build;
-use crate::check::{check_pair, Summary};
+use crate::check::{check_pair, Rules, Summary};
 use crate::config::Config;
 use crate::geometry::*;
 use crate::mesh;
@@ -98,31 +98,28 @@ fn keypoints_are_bar_ends_in_tl_tr_br_bl_order() {
     }
 }
 
-/// Frontal view of a panel 2 m away: the label order is TL TR BR BL, and a
-/// horizontal flip permutes it by flip_idx.
+/// The panel's own order is clockwise in the image from every side it can be seen,
+/// including steep views from above where sorting by image height fails.
 #[test]
-fn image_order_and_flip_idx() {
-    let (cfg, _) = test_config("flip");
+fn corner_order_is_clockwise_in_every_view() {
+    let (cfg, _) = test_config("order");
     let k = panel_keypoints(&cfg.geometry);
-    let (w, h, f) = (960.0, 540.0, focal_from_hfov(960.0, 69.0));
-    // Camera looks along -z of the panel: camera x = panel x, camera y = -panel y.
-    let uv: Vec<[f64; 2]> = k.iter().map(|p| project(&[p[0], -p[1], 2.0 - p[2]], f, w / 2.0, h / 2.0)).collect();
-    let uv: [[f64; 2]; 4] = uv.try_into().unwrap();
-    assert_eq!(image_order(&uv), [0, 1, 2, 3]);
-    let mirrored = uv.map(|p| [w - p[0], p[1]]);
-    let order = image_order(&mirrored);
-    // The point now in slot i was originally keypoint order[i]; flip_idx maps i to it.
-    assert_eq!(order, FLIP_IDX);
-    // Small roll and yaw keep the order.
-    let rot = rpy_matrix(&[0.0, 0.0, 0.2]);
-    let uv: Vec<[f64; 2]> = k
-        .iter()
-        .map(|p| {
-            let q = mat_vec(&rot, &[p[0], -p[1], 0.0]);
-            project(&[q[0], q[1], 2.0 - p[2]], f, w / 2.0, h / 2.0)
+    let f = focal_from_hfov(960.0, 69.0);
+    let view = |rot: &M3, order: [usize; 4]| -> [[f64; 2]; 4] {
+        order.map(|i| {
+            // Camera looks along -z of the panel: camera x = panel x, y = -panel y.
+            let q = mat_vec(rot, &[k[i][0], -k[i][1], 0.0]);
+            project(&[q[0], q[1], 1.0 + q[2]], f, 480.0, 270.0)
         })
-        .collect();
-    assert_eq!(image_order(&uv.try_into().unwrap()), [0, 1, 2, 3]);
+    };
+    for roll in [-2.5, -0.9, -0.2, 0.0, 0.6, 1.4, 3.0] {
+        for (pitch, yaw) in [(0.0, 0.0), (1.1, 0.7), (-1.2, 0.4), (0.3, -1.3)] {
+            let rot = mat_mul(&rpy_matrix(&[0.0, 0.0, roll]), &rpy_matrix(&[pitch, yaw, 0.0]));
+            assert!(is_convex_clockwise(&view(&rot, [0, 1, 2, 3])));
+            assert!(!is_convex_clockwise(&view(&rot, FLIP_IDX)));
+            assert!(!is_convex_clockwise(&view(&rot, [0, 2, 1, 3])));
+        }
+    }
 }
 
 #[test]
@@ -252,6 +249,112 @@ fn config_rejects_bad_contracts() {
     assert_eq!(cfg.classes.len(), 8);
 }
 
+fn rules() -> Rules {
+    Rules {
+        spacing_m: 0.135,
+        length_m: 0.055,
+        patterns: vec![],
+        num_classes: 8,
+        tolerance_px: 0.5,
+    }
+}
+
+#[test]
+fn check_rejects_wrong_kinds_sizes_and_views() {
+    let ok = |t: &Value, l: &str, r: &Rules| check_pair(&t.to_string(), l, r, &mut Summary::default()).is_ok();
+    let (text, label) = truth_and_label(0.0);
+    let t: Value = serde_json::from_str(&text).unwrap();
+    assert!(ok(&t, &label, &rules()));
+    for (kind, fine) in [("unlit", true), ("base", false), ("outpost", false), ("border", false)] {
+        let mut u = t.clone();
+        u["unlabelled"] = json!([{"kind": kind, "distance": 3.0}]);
+        assert_eq!(ok(&u, &label, &rules()), fine, "{kind}");
+    }
+    let led = Rules {
+        patterns: ["1", "4", "3", "7", "1", "4", "3", "7"].map(String::from).to_vec(),
+        ..rules()
+    };
+    let mut p = t.clone();
+    p["skipped"] = json!([]);
+    p["lit_in_view"] = json!(1);
+    p["panels"][0]["pattern"] = json!("7");
+    assert!(ok(&p, &label, &led));
+    p["panels"][0]["pattern"] = json!("3");
+    assert!(!ok(&p, &label, &led) && !ok(&t, &label, &led));
+    let bigger = Rules {
+        spacing_m: 0.14,
+        ..rules()
+    };
+    assert!(!ok(&t, &label, &bigger));
+    let mut high = t.clone();
+    high["camera"] = json!({"height": 1.2, "up_degrees": -30.0});
+    assert!(ok(&high, &label, &rules()), "2 m away from a raised area is fine");
+    high["unlabelled"] = json!([{"kind": "unlit", "distance": 0.8}]);
+    assert!(!ok(&high, &label, &rules()));
+}
+
+#[test]
+fn check_catches_readable_panels_without_a_label() {
+    let led = Rules {
+        patterns: ["1", "4", "3", "7", "1", "4", "3", "7"].map(String::from).to_vec(),
+        ..rules()
+    };
+    let (text, label) = truth_and_label(0.0);
+    let mut t: Value = serde_json::from_str(&text).unwrap();
+    t["panels"][0]["pattern"] = json!("7");
+    let run = |t: &Value, l: &str| {
+        let mut s = Summary::default();
+        check_pair(&t.to_string(), l, &led, &mut s).map(|_| s).map_err(|e| e.to_string())
+    };
+    // Truth from before left-out panels were recorded.
+    assert!(run(&t, &label).unwrap_err().contains("does not record"));
+    // gate/000445: a red 3 seen through the frame, 41% visible, no label.
+    let part = json!({"class_id": 6, "box": [405.0, 257.0, 431.0, 291.0], "turned_degrees": 50.0,
+                      "visible_share": 0.41, "visible_px2": 205.3, "ignore": true});
+    t["skipped"] = json!([part]);
+    t["lit_in_view"] = json!(2);
+    let s = run(&t, &label).unwrap();
+    assert_eq!((s.skipped, s.ignored), (1, 1));
+    let with = |key: &str, v: Value| {
+        let mut u = t.clone();
+        u["skipped"][0][key] = v;
+        u
+    };
+    assert!(run(&with("visible_share", json!(0.6)), &label)
+        .unwrap_err()
+        .contains("readable panel without a label"));
+    assert!(run(&with("ignore", json!(false)), &label).unwrap_err().contains("not ignored"));
+    // Mostly visible is fine to leave out when it is edge-on or under 5 px.
+    let mut thin = with("visible_share", json!(1.0));
+    thin["skipped"][0]["turned_degrees"] = json!(84.0);
+    assert!(run(&thin, &label).is_ok());
+    thin["skipped"][0]["turned_degrees"] = json!(60.0);
+    thin["skipped"][0]["box"] = json!([405.0, 257.0, 409.0, 291.0]);
+    assert!(run(&thin, &label).is_ok());
+    // A lit panel that is neither labelled nor recorded.
+    t["lit_in_view"] = json!(3);
+    assert!(run(&t, &label).unwrap_err().contains("3 lit panels in view"));
+}
+
+#[test]
+fn a_panel_with_hidden_corners_needs_half_of_it_visible() {
+    let (text, label) = truth_and_label(0.0);
+    let mut t: Value = serde_json::from_str(&text).unwrap();
+    let mut f: Vec<String> = label.split(' ').map(String::from).collect();
+    for i in 0..3 {
+        t["panels"][0]["visibility"][i] = json!(0);
+        for (j, v) in ["0", "0", "0"].iter().enumerate() {
+            f[5 + 3 * i + j] = v.to_string();
+        }
+    }
+    let ok = |t: &Value| check_pair(&t.to_string(), &f.join(" "), &rules(), &mut Summary::default()).is_ok();
+    assert!(!ok(&t));
+    t["panels"][0]["visible_share"] = json!(0.4);
+    assert!(!ok(&t));
+    t["panels"][0]["visible_share"] = json!(0.7);
+    assert!(ok(&t));
+}
+
 fn truth_and_label(shift_px: f64) -> (String, String) {
     let (w, h, hfov) = (960.0, 540.0, 69.0);
     let f = focal_from_hfov(w, hfov);
@@ -275,19 +378,19 @@ fn truth_and_label(shift_px: f64) -> (String, String) {
 fn label_check_enforces_half_pixel() {
     let mut s = Summary::default();
     let (t, l) = truth_and_label(0.3);
-    check_pair(&t, &l, 8, 0.5, &mut s).unwrap();
+    check_pair(&t, &l, &rules(), &mut s).unwrap();
     assert_eq!((s.panels, s.keypoints), (1, 4));
     let (t, l) = truth_and_label(0.7);
-    assert!(check_pair(&t, &l, 8, 0.5, &mut Summary::default()).is_err());
+    assert!(check_pair(&t, &l, &rules(), &mut Summary::default()).is_err());
     // Empty image with an empty label is fine; a truth panel without a label is not.
     let empty = json!({"width": 960, "height": 540, "hfov_degrees": 69.0, "panels": []}).to_string();
-    check_pair(&empty, "", 8, 0.5, &mut s).unwrap();
+    check_pair(&empty, "", &rules(), &mut s).unwrap();
     assert_eq!(s.empty_images, 1);
-    assert!(check_pair(&t, "", 8, 0.5, &mut Summary::default()).is_err());
+    assert!(check_pair(&t, "", &rules(), &mut Summary::default()).is_err());
     // Blank faces may never be labelled.
     let blank = t.replace("\"sticker\"", "\"blank\"");
     let (_, l) = truth_and_label(0.0);
-    assert!(check_pair(&blank, &l, 8, 0.5, &mut Summary::default()).is_err());
+    assert!(check_pair(&blank, &l, &rules(), &mut Summary::default()).is_err());
 }
 
 #[test]
@@ -319,4 +422,77 @@ fn frame_cad_remap_and_fit() {
     assert!((hi[0] as f64 - 0.0705 * sx).abs() < 1e-5 && (lo[0] as f64 + 0.0705 * sx).abs() < 1e-5);
     assert!((hi[2] as f64).abs() < 1e-5, "front surface at z = 0");
     assert_eq!(m.indices.len(), 3);
+}
+
+fn led_config() -> Config {
+    let root = tmp("led");
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor_v5.toml")).unwrap();
+    let text = regex_free_env(&text);
+    std::fs::write(root.join("armor_v5.toml"), text).unwrap();
+    Config::load(&root.join("armor_v5.toml")).unwrap()
+}
+
+fn regex_free_env(text: &str) -> String {
+    ["ARMOR_SIM", "ARMOR_HDRI", "BLENDER", "ARMOR_PYTHON", "ARMOR_OUT"]
+        .iter()
+        .fold(text.to_string(), |t, v| t.replace(&format!("${{{v}}}"), "/x"))
+}
+
+#[test]
+fn led_panel_matches_the_2027_contract() {
+    let cfg = led_config();
+    let g = &cfg.geometry;
+    let led = g.led_panel.as_ref().unwrap();
+    let border = led.border_mm();
+    assert_eq!(border.len(), 64);
+    // Keypoints are LED centres: the ends of the straight border columns, in the window plane.
+    for k in panel_keypoints(g) {
+        assert_eq!(k[2], 0.0);
+        assert!(border
+            .iter()
+            .any(|b| (b[0] / 1000.0 - k[0]).abs() < 1e-5 && (b[1] / 1000.0 - k[1]).abs() < 1e-5));
+    }
+    // The label box is the border plus 5 mm.
+    let (mx, my) = border.iter().fold((0.0f64, 0.0f64), |(x, y), b| (x.max(b[0]), y.max(b[1])));
+    let b = label_box_corners(g)[1];
+    assert!((b[0] * 1000.0 - mx - 5.0).abs() < 1e-3 && (b[1] * 1000.0 - my - 5.0).abs() < 1e-3);
+    let count = |n: &str| led.pattern_mm(n).len();
+    assert_eq!(led.patterns.len(), 4, "only 1, 3, 4 and 7");
+    assert_eq!(["1", "3", "4", "7"].map(count), [44, 54, 60, 51]);
+    let faces: Vec<_> = cfg.classes.iter().map(|c| cfg.face_name("led", c).unwrap()).collect();
+    assert_eq!(faces, ["1", "4", "3", "7", "1", "4", "3", "7"]);
+}
+
+#[test]
+fn led_housing_has_the_drawn_size_and_faces_outward() {
+    let m = mesh::led_housing(2.5);
+    let (lo, hi) = m.bounds();
+    let size: Vec<f32> = (0..3).map(|i| (hi[i] - lo[i]) * 1000.0).collect();
+    assert!(
+        (size[0] - 141.0).abs() < 0.01 && (size[1] - 125.0).abs() < 0.01 && (size[2] - 22.0).abs() < 0.01,
+        "{size:?}"
+    );
+    let volume: f64 = m
+        .indices
+        .chunks(3)
+        .map(|t| {
+            let p = |i: u32| m.positions[i as usize].map(f64::from);
+            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+            dot(
+                &a,
+                &[b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]],
+            ) / 6.0
+        })
+        .sum();
+    assert!(volume > 0.0, "inward winding: {volume}");
+}
+
+#[test]
+fn gate_profile_is_the_same_for_every_face() {
+    let (old, _) = test_config("gate");
+    let new = led_config();
+    let json = |c: &Config| serde_json::to_value(&c.profiles["gate"]).unwrap();
+    assert_eq!(json(&old), json(&new));
+    let split = |c: &Config| c.splits.iter().find(|s| s.name == "gate").map(|s| (s.count, s.seed)).unwrap();
+    assert_eq!(split(&old), split(&new));
 }

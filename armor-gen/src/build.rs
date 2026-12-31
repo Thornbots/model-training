@@ -21,6 +21,9 @@ fn r3(p: [f64; 3]) -> [f64; 3] {
 }
 
 pub fn frame_mesh(cfg: &Config) -> Result<Mesh> {
+    if let Some(led) = &cfg.geometry.led_panel {
+        return Ok(mesh::led_housing(led.window_recess_mm));
+    }
     match &cfg.geometry.frame_cad {
         Some(cad) => mesh::load_frame_cad(&cfg.path(&cad.obj)?, cad, &cfg.geometry),
         None => Ok(mesh::plate(&cfg.geometry)),
@@ -32,6 +35,9 @@ pub fn available_face_sets(cfg: &Config) -> Vec<String> {
     cfg.face_sets
         .keys()
         .filter(|set| {
+            if cfg.face_sets[*set].style == "led" {
+                return true;
+            }
             cfg.classes
                 .iter()
                 .all(|c| cfg.face_image(set, c).map(|p| p.is_file()).unwrap_or(false))
@@ -63,7 +69,7 @@ pub fn keypoint_spec(cfg: &Config) -> Value {
     json!({
         "frame": "panel: +x toward the right bar, +y up along the bars, +z outward normal; origin at the plate front-surface centre",
         "keypoint_names": KEYPOINT_NAMES,
-        "keypoint_order": "image position: two highest (smallest y) left to right, then the other two right to left",
+        "keypoint_order": "the panel's own corners, number upright, seen from the front: TL TR BR BL in every view",
         "flip_idx": FLIP_IDX,
         "keypoints_panel_m": panel_keypoints(g).iter().map(|p| r3(*p)).collect::<Vec<_>>(),
         "label_box_panel_m": label_box_corners(g).iter().map(|p| r3(*p)).collect::<Vec<_>>(),
@@ -91,11 +97,17 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
         let mut meshes = BTreeMap::new();
         for set in &sets {
             let fs = &cfg.face_sets[set];
-            let src = cfg.face_image(set, class)?;
-            let dst_dir = mesh_dir.join("faces").join(set);
-            std::fs::create_dir_all(&dst_dir)?;
-            let dst = dst_dir.join(src.file_name().context("face image has no file name")?);
-            std::fs::copy(&src, &dst).with_context(|| format!("copying {}", src.display()))?;
+            let led = fs.style == "led";
+            let texture = if led {
+                None
+            } else {
+                let src = cfg.face_image(set, class)?;
+                let dst_dir = mesh_dir.join("faces").join(set);
+                std::fs::create_dir_all(&dst_dir)?;
+                let file = src.file_name().context("face image has no file name")?;
+                std::fs::copy(&src, dst_dir.join(file)).with_context(|| format!("copying {}", src.display()))?;
+                Some(format!("faces/{set}/{}", file.to_string_lossy()))
+            };
             let emissive = fs.style == "emissive";
             let strength = fs.emission_strength.map(|r| (r[0] + r[1]) / 2.0).unwrap_or(1.0);
             let bar = team.light_bar_rgb;
@@ -117,7 +129,7 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
                     metallic: 0.0,
                     emissive: if emissive { [1.0; 3] } else { [0.0; 3] },
                     emissive_strength: if emissive { strength } else { 1.0 },
-                    texture: Some(format!("faces/{set}/{}", dst.file_name().unwrap().to_string_lossy())),
+                    texture,
                     emissive_texture: emissive,
                 },
                 Material {
@@ -142,7 +154,7 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
                     bytes: vec![],
                 },
             ];
-            let parts = [
+            let mut parts = vec![
                 Part {
                     name: "frame",
                     mesh: &frame,
@@ -168,6 +180,9 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
                     buffer: 1,
                 },
             ];
+            if led {
+                parts.truncate(2); // no light bars on LED panels
+            }
             let extras = json!({
                 "class_id": class.id, "class_name": class.name, "team": class.team, "robot": class.robot,
                 "face_set": set, "face_style": fs.style,
@@ -182,7 +197,11 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
             gltf::write(&path, &doc)?;
             meshes.insert(set.clone(), format!("meshes/{stem}.gltf"));
         }
-        classes.push(json!({"id": class.id, "name": class.name, "team": class.team, "robot": class.robot, "meshes": meshes}));
+        let mut entry = json!({"id": class.id, "name": class.name, "team": class.team, "robot": class.robot, "meshes": meshes});
+        if let Some(set) = sets.iter().find(|s| cfg.face_sets[*s].style == "led") {
+            entry["pattern"] = json!(cfg.face_name(set, class)?);
+        }
+        classes.push(entry);
     }
     let face_sets: BTreeMap<&String, Value> = cfg
         .face_sets
@@ -213,12 +232,17 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
         "face_mix": cfg.render.face_mix,
         "render": {
             "width": cfg.render.width, "height": cfg.render.height, "samples": cfg.render.samples,
-            "views_per_scene": cfg.render.views_per_scene, "device": cfg.render.device,
+            "views_per_scene": cfg.render.views_per_scene, "noise_args": cfg.render.noise_args, "device": cfg.render.device,
         },
         "assets": {"sim": cfg.path(&cfg.assets.sim)?.to_string_lossy(), "hdri": hdri},
         "profiles": cfg.profiles,
         "splits": splits,
     });
+    let mut manifest = manifest;
+    if let Some(led) = &g.led_panel {
+        let patterns: BTreeMap<&String, Vec<[f64; 2]>> = led.patterns.keys().map(|k| (k, led.pattern_mm(k))).collect();
+        manifest["led"] = json!({"border_mm": led.border_mm(), "patterns_mm": patterns, "face_m": [g.face_width_m, g.face_height_m]});
+    }
     let path = out.join("manifest.json");
     std::fs::write(&path, serde_json::to_string_pretty(&manifest)? + "\n")?;
     Ok(path)

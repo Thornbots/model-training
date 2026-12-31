@@ -121,6 +121,7 @@ pub fn apply_noise(cfg: &Config, noise_script: &Path, split: &Split, out: &Path)
             "--workers",
             &cfg.render.workers.max(1).to_string(),
         ])
+        .args(&cfg.render.noise_args)
         .args(&profile.noise_args)
         .status()
         .context("running the sensor-noise script")?;

@@ -8,7 +8,7 @@ use crate::config::{Geometry, Mount};
 pub type V3 = [f64; 3];
 pub type M3 = [[f64; 3]; 3];
 
-/// Keypoint names, YOLO-pose order (re-sorted by image position when labelling).
+/// Keypoint names, YOLO-pose order: the panel's own corners with the number upright.
 pub const KEYPOINT_NAMES: [&str; 4] = ["TL", "TR", "BR", "BL"];
 /// Horizontal flip permutation for the image-ordered keypoints.
 pub const FLIP_IDX: [usize; 4] = [1, 0, 3, 2];
@@ -66,9 +66,18 @@ pub fn rpy_matrix(rpy: &V3) -> M3 {
 /// +y the panel's right, +z up). Same as v8's `panel_rotation`.
 pub const PANEL_TO_LINK: M3 = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// Light-bar centreline ends on the bars' front surface, panel frame, TL TR BR BL.
+/// Keypoint plane: the bars' front surface, or the LED window (the panel origin).
+fn keypoint_z(g: &Geometry) -> f64 {
+    if g.led_panel.is_some() {
+        0.0
+    } else {
+        g.light_bar_depth_m
+    }
+}
+
+/// Light-bar centreline ends (LED panels: end LEDs of the straight border columns), panel frame, TL TR BR BL.
 pub fn panel_keypoints(g: &Geometry) -> [V3; 4] {
-    let (x, y, z) = (g.light_bar_spacing_m / 2.0, g.light_bar_length_m / 2.0, g.light_bar_depth_m);
+    let (x, y, z) = (g.light_bar_spacing_m / 2.0, g.light_bar_length_m / 2.0, keypoint_z(g));
     [[-x, y, z], [x, y, z], [x, -y, z], [-x, -y, z]]
 }
 
@@ -77,7 +86,7 @@ pub fn panel_keypoints(g: &Geometry) -> [V3; 4] {
 pub fn label_box_corners(g: &Geometry) -> [V3; 4] {
     let hx = g.light_bar_spacing_m / 2.0 + g.label_box_margin_m;
     let hy = g.label_box_half_height_m;
-    let z = g.light_bar_depth_m;
+    let z = keypoint_z(g);
     [[-hx, hy, z], [hx, hy, z], [hx, -hy, z], [-hx, -hy, z]]
 }
 
@@ -93,15 +102,13 @@ pub fn mount_normal(m: &Mount) -> V3 {
     mat_vec(&r, &[0.0, 0.0, 1.0])
 }
 
-/// v8 image ordering: two smallest y first sorted by x, then the rest by x descending.
-/// Returns the permutation of input indices.
-pub fn image_order(uv: &[[f64; 2]; 4]) -> [usize; 4] {
-    let mut idx = [0usize, 1, 2, 3];
-    idx.sort_by(|&a, &b| uv[a][1].total_cmp(&uv[b][1]));
-    let (mut top, mut bot) = ([idx[0], idx[1]], [idx[2], idx[3]]);
-    top.sort_by(|&a, &b| uv[a][0].total_cmp(&uv[b][0]));
-    bot.sort_by(|&a, &b| uv[b][0].total_cmp(&uv[a][0]));
-    [top[0], top[1], bot[0], bot[1]]
+/// Projected TL TR BR BL of a panel seen from the front: convex and clockwise in the
+/// image (y down) in every view, whatever the roll or height.
+pub fn is_convex_clockwise(uv: &[[f64; 2]; 4]) -> bool {
+    (0..4).all(|i| {
+        let (a, b, c) = (uv[i], uv[(i + 1) % 4], uv[(i + 2) % 4]);
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > 0.0
+    })
 }
 
 /// Pinhole projection, camera frame x right, y down, z forward.
