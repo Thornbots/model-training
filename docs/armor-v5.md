@@ -40,3 +40,8 @@ The gate profile is identical to v4's.
 - has a median hue outside 195 to 235° (blue) or -22 to 22° (red), when at least 12 px wide;
 - is blue, at least 12 px wide, and has more than 10% green-cyan lit pixels;
 - shows no team colour inside its own corners, at any size.
+
+## Choosing a model
+
+- `export_onnx.py` writes the static ONNX. Use it instead of a plain export, which can write the raw head without an error.
+- `rank_models.py` scores candidates on each test set and applies the minimums and ranking described at its top.
