@@ -1,4 +1,4 @@
-"""Step 3: propose ignore boxes: lit-colour patches at panel height that no label covers. 
+"""Step 3: propose ignore boxes: lit-colour patches at panel height that no label covers.
 usage: ignore_candidates.py REALTEST_DIR OUT_DIR"""
 import glob
 import json

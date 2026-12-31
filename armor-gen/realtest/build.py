@@ -1,7 +1,6 @@
 """Step 2: scale candidate frames to our camera, write YOLO pose labels, split by clip, draw contact sheets.
 usage: build.py WORK_DIR OUT_DIR [drop.txt]   (drop.txt: image stems rejected by eye)"""
 import json
-import shutil
 import sys
 from pathlib import Path
 

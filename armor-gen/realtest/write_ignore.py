@@ -26,7 +26,7 @@ for f in src.glob('real-*/labels/*.txt'):
 def grow(stem, b):
     """a sliver's box covers at least most of a panel's height, so a detector's box mostly lands inside"""
     _, c, wh = info[stem]
-    ph, pw = wh[:, 1].max(), None
+    ph = wh[:, 1].max()
     cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
     cy = float(np.clip(cy, c[:, 1].mean() - .25 * ph, c[:, 1].mean() + .25 * ph))
     w, h = max(b[2] - b[0] + 4, .42 * ph), max(b[3] - b[1] + 4, 1.0 * ph)
