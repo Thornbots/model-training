@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# start.sh HOST NAME ARGS...: on the mini. Passes the lead's approval on to HOST, then launches there.
-set -eu; H=$1; shift; R=~/ros2_ws/scratch/armor-v5
-[ -f $R/review/APPROVED.json ] || { echo "no review/APPROVED.json: not starting"; exit 1; }
-rsync -a $R/train/*.py $R/train/*.sh "${H}:scratch/armor-v5/train/"
-ssh "$H" 'mkdir -p ~/scratch/armor-v5/data; ls ~/scratch/armor-v5/data/READY-*.json >/dev/null'
-scp -q $R/review/APPROVED.json "${H}:scratch/armor-v5/data/APPROVED.json"
-ssh "$H" "bash ~/scratch/armor-v5/train/launch.sh $(printf '%q ' "$@")"
+# start.sh HOST NAME ARGS...: on the controlling machine. Passes review/APPROVED.json on to HOST, then launches there.
+# Optional: ARMOR_ROOT, the work folder here (default: the folder above this script); ARMOR_REMOTE_ROOT, the one on HOST,
+# relative to its home folder
+set -eu; H=$1; shift; HERE=$(cd "$(dirname "$0")" && pwd); R=${ARMOR_ROOT:-$(dirname "$HERE")}; W=${ARMOR_REMOTE_ROOT:-armor-v5}
+[ -f "$R/review/APPROVED.json" ] || { echo "no review/APPROVED.json: not starting"; exit 1; }
+ssh "$H" "mkdir -p $W/data $W/train; ls $W/data/READY-*.json >/dev/null"
+rsync -a "$HERE"/*.py "$HERE"/*.sh "${H}:$W/train/"
+scp -q "$R/review/APPROVED.json" "${H}:$W/data/APPROVED.json"
+ssh "$H" "bash $W/train/launch.sh $(printf '%q ' "$@")"

@@ -143,7 +143,8 @@ def main() -> None:
     p.add_argument('--stage', required=True, help='number, or a name such as speed for a test')
     p.add_argument('--weights', required=True)
     p.add_argument('--data', required=True)
-    p.add_argument('--root', type=Path, default=Path.home() / 'scratch/armor-v5')
+    p.add_argument('--root', type=Path, default=Path(__file__).resolve().parent.parent,
+                   help='work folder with data/, runs/ and logs/ (default: the folder above this script)')
     p.add_argument('--epochs', type=int, required=True)
     p.add_argument('--batch', type=int, required=True)
     p.add_argument('--workers', type=int, required=True)

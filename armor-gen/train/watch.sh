@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # watch.sh NAME EPOCH MAXMIN SEEN_READY: on the training machine; prints one line and exits at the first event worth a look
-N=$1 E=$2 M=$3 S=$4; R=~/scratch/armor-v5; L=$R/logs/train-$N.log; P=$(cat $R/logs/train-$N.pid); T0=$(date +%s)
+N=$1 E=$2 M=$3 S=$4; R=$(cd "$(dirname "$0")/.." && pwd); L=$R/logs/train-$N.log; P=$(cat $R/logs/train-$N.pid); T0=$(date +%s)
 HOT=0; CT=
 for h in /sys/class/hwmon/hwmon*; do case $(cat $h/name) in coretemp|k10temp) for l in $h/temp*_label; do case "$(cat $l)" in 'Package id 0'|Tctl) CT=${l%_label}_input;; esac; done;; esac; done
-ev() { echo "EVENT $(hostname) $N: $*"; exit 0; }
+ev() { echo "EVENT $N: $*"; exit 0; }
 while :; do
   n=$(wc -l < $R/runs/$N/report.jsonl 2>/dev/null || echo 0)
   kill -0 $P 2>/dev/null || { grep -aq "^DONE" $L && ev "finished, $n reports"; ev "CRASHED: $(tail -c 600 $L | tr '\r\n' '  ')"; }

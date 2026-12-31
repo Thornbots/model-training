@@ -5,7 +5,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-ROOT="${ARMOR_ROOT:-$HOME/scratch/armor-v5}"
+ROOT="${ARMOR_ROOT:-$HOME/armor-v5}"
 PY="${ARMOR_PYTHON:-$ROOT/venv/bin/python}"
 CONFIG="$HERE/config/armor_v5.toml"
 

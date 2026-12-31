@@ -102,6 +102,7 @@ fn main() -> Result<()> {
                 s.max_error_px
             );
             println!("  ceiling views {}, panels {:?}", s.ceiling_views, s.kinds);
+            println!("  lit panels left out {}, of them ignored in scoring {}", s.skipped, s.ignored);
         }
     }
     Ok(())

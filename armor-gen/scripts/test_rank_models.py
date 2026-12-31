@@ -24,6 +24,14 @@ class Rank(unittest.TestCase):
         self.assertEqual((m['three_as_other'], m['other_as_three'], m['three_mixups']), (1, 1, 2))
         self.assertAlmostEqual(m['j'], 0.5 - 0.6)
 
+    def test_left_out_panels_count_neither_way(self):
+        rows = np.array([[x, 0, x + 20, 20, 0.9, 6] + [0] * 12 for x in (0, 100, 200)], float)
+        labels = np.array([[0, 0, 20, 20]], float), [6], np.full((1, 4, 3), 2.0), [20.0], 1.0, 0
+        self.assertEqual([m is not None for _, m in match(rows, *labels)], [True, False, False])
+        # The second detection covers the visible strip of a hidden panel; a label is matched before any ignore box.
+        ignore = np.array([[95, 0, 125, 30], [0, 0, 20, 20]], float)
+        self.assertEqual([m is not None for _, m in match(rows, *labels, ignore)], [True, False])
+
     def test_duplicates(self):
         def box(x, conf, cls):
             return [x, 0, x + 100, 100, conf, cls] + [0, 0, 2] * 4

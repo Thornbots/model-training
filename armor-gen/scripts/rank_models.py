@@ -6,6 +6,7 @@ precision >= 0.976 and recall >= 0.909. It is rejected without one, with more th
 matches, or with a mean keypoint error above 4 px. Passing models rank by
 J = recall - 3 * (1 - precision), then lower keypoint error, then fewer 3/not-3 mix-ups.
 Models at 2 to 4 px miss the target and rank below all passing ones. Low far recall is only flagged.
+Lit panels too hidden to label, listed in truth/ or ignore/, count neither as missed nor as false detections.
 Matching is that of eval_gate.py: class-agnostic, IoU >= 0.5, most confident first. Pixels are at 960x540.
 The official score takes the model's output as is. A second score first drops the less confident box of any
 two with IoU >= 0.6, whatever their classes, and counts the panels this loses.
@@ -19,7 +20,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from eval_gate import infer, iou, read_labels
+from eval_gate import infer, iou, left_out, on_left_out, read_labels
 
 MIN_PRECISION, MIN_RECALL, MIN_FAR_RECALL = 0.976, 0.909, 0.85
 MAX_CROSS, MAX_KPT, REJECT_KPT = 0.01, 2.0, 4.0
@@ -63,14 +64,15 @@ def label_overlap(images):
     return top, where, risky
 
 
-def match(rows, boxes, cids, kpts, wide, scale, first):
+def match(rows, boxes, cids, kpts, wide, scale, first, ignore=()):
     """Predictions of one image as (conf, None or match), most confident first; `first` numbers its first label."""
     out, free = [], np.ones(len(boxes), bool)
     for r in rows:
         ov = np.where(free, iou(r[:4], boxes), -1.0) if len(boxes) else np.array([-1.0])
         k = int(np.argmax(ov))
         if ov[k] < 0.5:
-            out.append((float(r[4]), None))
+            if not on_left_out(r[:4], ignore):
+                out.append((float(r[4]), None))
             continue
         free[k] = False
         vis = kpts[k][:, 2] > 0
@@ -95,8 +97,9 @@ def detect(model, images, min_conf, threads):
         boxes, cids, kpts = read_labels(ip.parent.parent / 'labels' / f'{ip.stem}.txt', w, h)
         wide = [panel_width(k) * scale for k in kpts]
         rows = np.array([r for r in infer(sess, bgr, in_h, in_w) if r[4] >= min_conf]).reshape(-1, 18)
-        preds += match(rows, boxes, cids, kpts, wide, scale, len(widths))
-        unique += match(dedupe(rows), boxes, cids, kpts, wide, scale, len(widths))
+        ignore = left_out(ip)
+        preds += match(rows, boxes, cids, kpts, wide, scale, len(widths), ignore)
+        unique += match(dedupe(rows), boxes, cids, kpts, wide, scale, len(widths), ignore)
         widths += wide
     return widths, preds, unique
 

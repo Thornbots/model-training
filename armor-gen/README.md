@@ -21,6 +21,7 @@ ported from v8 (`blender/render_armor.py`).
 | `config/armor_v5.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
 | `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
+| `realtest/` | Builds the real test frames from RoboMaster's official clips |
 | `scripts/panel_crops.py`, `first_sheet.py` | Panel close-ups with labels |
 
 ## Usage

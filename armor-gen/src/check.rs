@@ -15,6 +15,13 @@ const HIGH_M: f64 = 0.75;
 const CLOSE_M: f64 = 1.0;
 /// Cameras pitched up more than this see mostly ceiling; at most 1% of a split.
 const CEILING_DEG: f64 = 20.0;
+/// A lit panel showing this share of its window, this wide and tall and turned less than this, must be labelled.
+/// The limits of LABEL_* in blender/render_armor.py, with room for the rounding in the truth file.
+const LABEL_SHARE: f64 = 0.5;
+const LABEL_MIN_PX: f64 = 5.0;
+const LABEL_MAX_TURN_DEG: f64 = 76.9;
+/// A left-out panel showing this many pixels must be ignored in scoring.
+const IGNORE_MIN_PX2: f64 = 4.05;
 const SIZE_TOLERANCE_M: f64 = 5e-5;
 
 #[derive(Deserialize)]
@@ -27,6 +34,11 @@ struct Truth {
     unlabelled: Vec<Unlabelled>,
     #[serde(default)]
     camera: Option<Camera>,
+    /// Lit panels in view that got no label; absent in sets rendered before they were recorded.
+    #[serde(default)]
+    skipped: Option<Vec<Skipped>>,
+    #[serde(default)]
+    lit_in_view: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +50,20 @@ struct Panel {
     pattern: Option<String>,
     keypoints_camera: Vec<[f64; 3]>,
     visibility: Vec<u32>,
+    /// Set on panels labelled for their visible area rather than their corners.
+    #[serde(default)]
+    visible_share: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Skipped {
+    class_id: u32,
+    #[serde(rename = "box")]
+    bounds: [f64; 4],
+    turned_degrees: f64,
+    visible_share: f64,
+    visible_px2: f64,
+    ignore: bool,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +117,9 @@ pub struct Summary {
     pub keypoints: usize,
     pub max_error_px: f64,
     pub ceiling_views: usize,
+    /// Lit panels in view without a label, and those of them ignored in scoring.
+    pub skipped: usize,
+    pub ignored: usize,
     /// Panels by kind: "labelled 7", "unlabelled unlit", ...
     pub kinds: BTreeMap<String, usize>,
 }
@@ -134,6 +163,37 @@ pub fn check_pair(truth_json: &str, label: &str, rules: &Rules, s: &mut Summary)
             c.height
         );
     }
+    if !rules.patterns.is_empty() {
+        let left_out = t
+            .skipped
+            .as_ref()
+            .context("truth does not record left-out panels: recompute it with --truth-only")?;
+        let in_view = t.lit_in_view.context("truth has no lit_in_view")?;
+        ensure!(
+            in_view == t.panels.len() + left_out.len(),
+            "{in_view} lit panels in view, but {} labelled and {} recorded as left out",
+            t.panels.len(),
+            left_out.len()
+        );
+        for q in left_out {
+            let [x0, y0, x1, y1] = q.bounds;
+            ensure!(
+                q.visible_share < LABEL_SHARE || (x1 - x0).min(y1 - y0) < LABEL_MIN_PX || q.turned_degrees > LABEL_MAX_TURN_DEG,
+                "readable panel without a label: class {}, {:.0}% visible, {:.0} px2",
+                q.class_id,
+                q.visible_share * 100.0,
+                q.visible_px2
+            );
+            ensure!(
+                q.ignore || q.visible_px2 < IGNORE_MIN_PX2,
+                "left-out panel of class {} shows {:.0} px2 but is not ignored in scoring",
+                q.class_id,
+                q.visible_px2
+            );
+            s.skipped += 1;
+            s.ignored += q.ignore as usize;
+        }
+    }
     for (line, p) in lines.iter().zip(&t.panels) {
         ensure!(p.face != "blank", "blank panel labelled");
         ensure!(p.class_id < rules.num_classes, "class {} out of range", p.class_id);
@@ -148,8 +208,8 @@ pub fn check_pair(truth_json: &str, label: &str, rules: &Rules, s: &mut Summary)
         }
         ensure!(p.keypoints_camera.len() == 4 && p.visibility.len() == 4, "need 4 keypoints");
         ensure!(
-            p.visibility.iter().filter(|&&v| v > 0).count() >= 2,
-            "fewer than 2 visible keypoints"
+            p.visibility.iter().filter(|&&v| v > 0).count() >= 2 || p.visible_share.is_some_and(|v| v >= LABEL_SHARE),
+            "fewer than 2 visible keypoints and under half of the panel visible"
         );
         let k = &p.keypoints_camera;
         for (name, a, b, want) in [

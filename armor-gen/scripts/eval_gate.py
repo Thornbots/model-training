@@ -45,6 +45,29 @@ def iou(box, boxes):
     return inter / np.maximum(area(box) + area(boxes) - inter, 1e-9)
 
 
+def left_out(image: Path):
+    """Boxes where a detection counts neither way: lit panels too hidden or thin to label (truth's `skipped`),
+    or, for real frames, the boxes in ignore/."""
+    truth, marked = image.parent.parent / 'truth' / f'{image.stem}.json', image.parent.parent / 'ignore' / f'{image.stem}.txt'
+    boxes = []
+    if truth.is_file():
+        for q in json.loads(truth.read_text()).get('skipped', []):
+            boxes += [q['box'], q['seen_box']] if q['ignore'] else []
+    if marked.is_file():
+        boxes += [list(map(float, line.split())) for line in marked.read_text().splitlines() if line.strip()]
+    return np.array(boxes, float).reshape(-1, 4)
+
+
+def on_left_out(box, ignore):
+    """True if an unmatched detection sits on a left-out panel: IoU >= 0.3, or half of the detection inside it."""
+    if not len(ignore):
+        return False
+    w = np.clip(np.minimum(box[2], ignore[:, 2]) - np.maximum(box[0], ignore[:, 0]), 0, None)
+    h = np.clip(np.minimum(box[3], ignore[:, 3]) - np.maximum(box[1], ignore[:, 1]), 0, None)
+    area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-9)
+    return bool(iou(box, ignore).max() >= 0.3 or (w * h / area).max() >= 0.5)
+
+
 def infer(sess, bgr, in_h, in_w):
     """Centred black letterbox to (in_h, in_w); rows mapped back to image pixels."""
     h, w = bgr.shape[:2]
@@ -90,9 +113,10 @@ def main():
         boxes, cids, kpts = read_labels(ip.parent.parent / 'labels' / f'{ip.stem}.txt', w, h)
         dists = [dist_bucket(float(np.linalg.norm(q['position']))) for q in truth['panels']]
         dark = np.array([u['box'] for u in truth.get('unlabelled', [])], float).reshape(-1, 4)
-        rows = infer(sess, bgr, in_h, in_w)
+        rows, ignore = infer(sess, bgr, in_h, in_w), left_out(ip)
         for c, s in st.items():
             kept = rows[rows[:, 4] >= c]
+            kept = kept[[not on_left_out(r[:4], ignore) or bool(len(boxes) and iou(r[:4], boxes).max() >= 0.5) for r in kept]] if len(kept) else kept
             s['labels'] += len(boxes)
             s['preds'] += len(kept)
             s['dark'] += len(dark)

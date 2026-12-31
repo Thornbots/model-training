@@ -275,6 +275,8 @@ fn check_rejects_wrong_kinds_sizes_and_views() {
         ..rules()
     };
     let mut p = t.clone();
+    p["skipped"] = json!([]);
+    p["lit_in_view"] = json!(1);
     p["panels"][0]["pattern"] = json!("7");
     assert!(ok(&p, &label, &led));
     p["panels"][0]["pattern"] = json!("3");
@@ -289,6 +291,68 @@ fn check_rejects_wrong_kinds_sizes_and_views() {
     assert!(ok(&high, &label, &rules()), "2 m away from a raised area is fine");
     high["unlabelled"] = json!([{"kind": "unlit", "distance": 0.8}]);
     assert!(!ok(&high, &label, &rules()));
+}
+
+#[test]
+fn check_catches_readable_panels_without_a_label() {
+    let led = Rules {
+        patterns: ["1", "4", "3", "7", "1", "4", "3", "7"].map(String::from).to_vec(),
+        ..rules()
+    };
+    let (text, label) = truth_and_label(0.0);
+    let mut t: Value = serde_json::from_str(&text).unwrap();
+    t["panels"][0]["pattern"] = json!("7");
+    let run = |t: &Value, l: &str| {
+        let mut s = Summary::default();
+        check_pair(&t.to_string(), l, &led, &mut s).map(|_| s).map_err(|e| e.to_string())
+    };
+    // Truth from before left-out panels were recorded.
+    assert!(run(&t, &label).unwrap_err().contains("does not record"));
+    // gate/000445: a red 3 seen through the frame, 41% visible, no label.
+    let part = json!({"class_id": 6, "box": [405.0, 257.0, 431.0, 291.0], "turned_degrees": 50.0,
+                      "visible_share": 0.41, "visible_px2": 205.3, "ignore": true});
+    t["skipped"] = json!([part]);
+    t["lit_in_view"] = json!(2);
+    let s = run(&t, &label).unwrap();
+    assert_eq!((s.skipped, s.ignored), (1, 1));
+    let with = |key: &str, v: Value| {
+        let mut u = t.clone();
+        u["skipped"][0][key] = v;
+        u
+    };
+    assert!(run(&with("visible_share", json!(0.6)), &label)
+        .unwrap_err()
+        .contains("readable panel without a label"));
+    assert!(run(&with("ignore", json!(false)), &label).unwrap_err().contains("not ignored"));
+    // Mostly visible is fine to leave out when it is edge-on or under 5 px.
+    let mut thin = with("visible_share", json!(1.0));
+    thin["skipped"][0]["turned_degrees"] = json!(84.0);
+    assert!(run(&thin, &label).is_ok());
+    thin["skipped"][0]["turned_degrees"] = json!(60.0);
+    thin["skipped"][0]["box"] = json!([405.0, 257.0, 409.0, 291.0]);
+    assert!(run(&thin, &label).is_ok());
+    // A lit panel that is neither labelled nor recorded.
+    t["lit_in_view"] = json!(3);
+    assert!(run(&t, &label).unwrap_err().contains("3 lit panels in view"));
+}
+
+#[test]
+fn a_panel_with_hidden_corners_needs_half_of_it_visible() {
+    let (text, label) = truth_and_label(0.0);
+    let mut t: Value = serde_json::from_str(&text).unwrap();
+    let mut f: Vec<String> = label.split(' ').map(String::from).collect();
+    for i in 0..3 {
+        t["panels"][0]["visibility"][i] = json!(0);
+        for (j, v) in ["0", "0", "0"].iter().enumerate() {
+            f[5 + 3 * i + j] = v.to_string();
+        }
+    }
+    let ok = |t: &Value| check_pair(&t.to_string(), &f.join(" "), &rules(), &mut Summary::default()).is_ok();
+    assert!(!ok(&t));
+    t["panels"][0]["visible_share"] = json!(0.4);
+    assert!(!ok(&t));
+    t["panels"][0]["visible_share"] = json!(0.7);
+    assert!(ok(&t));
 }
 
 fn truth_and_label(shift_px: f64) -> (String, String) {

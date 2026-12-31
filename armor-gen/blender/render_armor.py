@@ -27,6 +27,7 @@ p.add_argument('--out', type=Path, help='split output directory')
 p.add_argument('--device', help='OPTIX, CUDA, HIP, METAL or CPU')
 p.add_argument('--sim', type=Path)
 p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
+p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 
 M = json.loads(cli.manifest.read_text())
@@ -914,24 +915,110 @@ def evaluate_pending(pending, img_w, img_h):
             if partial_clip:
                 clipped_actors.append(actor_root)
             continue
-        kpt_fields = []
-        for (x, y), vis in zip([p for p, _ in paired], visibility):
-            if vis == 0:
-                kpt_fields.extend([0.0, 0.0, 0])
-            else:
-                kpt_fields.extend([x / img_w, y / img_h, vis])
-        labels.append(' '.join(map(str, [
-            cls, (x0 + x1) / (2.0 * img_w), (y0 + y1) / (2.0 * img_h), (x1 - x0) / img_w, (y1 - y0) / img_h,
-        ] + kpt_fields)))
-        normal_cam = cam.matrix_world.to_quaternion().inverted() @ normal
-        truth.append(dict(
-            class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set,
-            keypoints_camera=[camera_point(point) for _, point in paired], visibility=visibility,
-            position=camera_point(pos), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
-            pattern=panel.get('led_kind'),
-            spacing=(pts[1] - pts[0]).length, length=(pts[3] - pts[0]).length,
-        ))
+        label, entry = label_entry(cls, color, identity, face_set, panel, uv, visibility, (x0, y0, x1, y1), img_w, img_h)
+        labels.append(label)
+        truth.append(entry)
     return labels, truth, clipped_actors
+
+
+def label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_w, img_h):
+    """One panel's YOLO-pose line and truth entry."""
+    x0, y0, x1, y1 = box
+    pts = [panel.matrix_world @ k for k in KP_LOCAL]
+    kpt_fields = []
+    for (x, y), vis in zip(uv, visibility):
+        kpt_fields.extend([x / img_w, y / img_h, vis] if vis else [0.0, 0.0, 0])
+    label = ' '.join(map(str, [
+        cls, (x0 + x1) / (2.0 * img_w), (y0 + y1) / (2.0 * img_h), (x1 - x0) / img_w, (y1 - y0) / img_h,
+    ] + kpt_fields))
+    normal = (panel.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
+    normal_cam = cam.matrix_world.to_quaternion().inverted() @ normal
+    return label, dict(
+        class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set,
+        keypoints_camera=[camera_point(point) for point in pts], visibility=visibility,
+        position=camera_point(panel.matrix_world @ Vector((0, 0, KP_LOCAL[0].z))), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
+        pattern=panel.get('led_kind'),
+        spacing=(pts[1] - pts[0]).length, length=(pts[3] - pts[0]).length,
+    )
+
+
+LABEL_SHARE = 0.5  # label a panel that shows at least this much of its window, whatever its corners do
+LABEL_MIN_PX = 5.0  # and whose box is at least this wide and tall
+LABEL_MIN_COS = math.cos(math.radians(77))  # and is not turned further than this: nobody could read it
+IGNORE_MIN_PX2 = 4.0  # a left-out panel showing at least this many pixels is ignored in scoring
+
+
+def window_view(panel, depsgraph, img_w, img_h):
+    """(share of the lit window the camera sees, pixels it covers, box around the seen part)."""
+    nx, ny, seen = 15, 13, []
+    for i in range(nx):
+        for j in range(ny):
+            p = panel.matrix_world @ Vector((0.0547 * (2 * i / (nx - 1) - 1), 0.0482 * (2 * j / (ny - 1) - 1), 0.001))
+            if camera_point(p)[2] <= 0.05:
+                continue
+            x, y = project(p, img_w, img_h)
+            if not (0 <= x < img_w and 0 <= y < img_h):
+                continue
+            ray = p - cam.location
+            hit, _, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length - 0.002)
+            if not hit or belongs_to(obj, panel):
+                seen.append((i, j, x, y))
+    if not seen:
+        return 0.0, 0.0, None
+    # Pixels per step of the grid at the seen points' middle, from the panel's own axes.
+    mid = panel.matrix_world @ Vector((0.0547 * (2 * sum(q[0] for q in seen) / len(seen) / (nx - 1) - 1),
+                                       0.0482 * (2 * sum(q[1] for q in seen) / len(seen) / (ny - 1) - 1), 0.001))
+    m3, step = panel.matrix_world.to_3x3(), 0.002
+    c, u, v = (Vector(project(q, img_w, img_h)) for q in (mid, mid + m3 @ Vector((step, 0, 0)), mid + m3 @ Vector((0, step, 0))))
+    per_mm2 = abs((u - c).x * (v - c).y - (u - c).y * (v - c).x) / step ** 2
+    share = len(seen) / (nx * ny)
+    xs, ys = [q[2] for q in seen], [q[3] for q in seen]
+    return share, share * per_mm2 * 4 * 0.0547 * 0.0482, [min(xs), min(ys), max(xs), max(ys)]
+
+
+def add_left_out(pending, labels, truth, img_w, img_h):
+    """Label readable lit panels that evaluate_pending passed over; return the other lit panels in view.
+
+    Runs after the camera is final, so it changes labels but never an image."""
+    depsgraph, robots = depsgraph_now(), set(LED_PATTERN.values())
+    skipped, lit_in_view = [], 0
+    for panel, _, _ in led_panels:
+        if panel['led_kind'] not in robots or panel.hide_render:
+            continue
+        o = panel.matrix_world @ Vector((0, 0, 0.001))
+        normal = (panel.matrix_world.to_3x3() @ Vector((0, 0, 1))).normalized()
+        facing = normal.dot((cam.location - o).normalized())
+        if facing <= 0:
+            continue
+        done = labelled(panel, truth)
+        share, px2, seen = window_view(panel, depsgraph, img_w, img_h)
+        lit_in_view += bool(done or seen)
+        if done or not seen:
+            continue
+        entry = next((q for q in pending if q[6] == panel), None)
+        assert entry, f'lit panel {panel.name} is not in the scene list'
+        _, cls, color, identity, face_set, _, _ = entry
+        ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in BOX_LOCAL + KP_LOCAL)
+        box = seen
+        if ahead:
+            xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL))
+            box = [max(0.0, min(xs)), max(0.0, min(ys)), min(float(img_w), max(xs)), min(float(img_h), max(ys))]
+        if ahead and facing >= LABEL_MIN_COS and share >= LABEL_SHARE and min(box[2] - box[0], box[3] - box[1]) >= LABEL_MIN_PX:
+            uv, visibility = [], []
+            for k in KP_LOCAL:
+                point = panel.matrix_world @ k
+                x, y = project(point, img_w, img_h)
+                ray = point - cam.location
+                hit, _, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length - 0.001)
+                uv.append((x, y))
+                visibility.append(2 if 0 <= x < img_w and 0 <= y < img_h and (not hit or belongs_to(obj, panel)) else 0)
+            label, entry = label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_w, img_h)
+            labels.append(label)
+            truth.append(dict(entry, visible_share=round(share, 3), visible_px2=round(px2, 1)))
+            continue
+        skipped.append(dict(class_id=cls, identity=identity, colour=('blue', 'red')[color], distance=(o - cam.location).length,
+                            turned_degrees=round(math.degrees(math.acos(min(1.0, facing))), 1), box=box, seen_box=seen, visible_share=round(share, 3), visible_px2=round(px2, 1), ignore=round(px2, 1) >= IGNORE_MIN_PX2))
+    return skipped, lit_in_view
 
 
 def unlabelled_panels(img_w, img_h):
@@ -1723,7 +1810,7 @@ def object_view(rng, pending, img_w, img_h, room):
         readable = shown and max(panel_width_px(q, img_w, img_h) for q in shown) >= MATCH_FRONT_PX
         if edge_on or any(covered_share(q, graph) > 0.55 for q in shown) or (lit and attempt < 120 and not readable):
             continue
-        white = overexpose(rng, lit) if OVEREXPOSED else None
+        white = overexpose(rng, lit) if OVEREXPOSED and not cli.truth_only else None
         return labels, truth, hfov, dict(seen=seen, white_target=white, exposure=round(s.view_settings.exposure, 2), attempts=attempt + 1)
     raise RuntimeError('objects: no usable view in 150 tries')
 
@@ -2405,12 +2492,15 @@ for index in range(a.start_index, end_index):
         labels, truth, hfov_deg, object_note = object_view(random.Random(f'{a.seed}-{index}-object-view'), pending, img_w, img_h,
                                                            (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
 
+    skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if LED else ([], None)
     stem = f'{index:06d}'
     (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
     sidecar = dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth,
                    camera=dict(height=round(cam.location.z, 4), up_degrees=round(math.degrees(math.asin((cam.matrix_world.to_3x3() @ Vector((0, 0, -1))).normalized().z)), 2)))
     if LED:
-        update_leds(img_w, img_h)
+        if not cli.truth_only:
+            update_leds(img_w, img_h)
+        sidecar.update(skipped=skipped, lit_in_view=lit_in_view)
         sidecar['unlabelled'] = unlabelled_panels(img_w, img_h)
     if match_note:
         sidecar['match_hard'] = match_note
@@ -2418,7 +2508,8 @@ for index in range(a.start_index, end_index):
         sidecar['objects'] = object_note
     (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
-    bpy.ops.render.render(write_still=True)
+    if not cli.truth_only:
+        bpy.ops.render.render(write_still=True)
     for actor in temp_hidden:
         set_subtree_hide(actor, False)
     if match_note:
