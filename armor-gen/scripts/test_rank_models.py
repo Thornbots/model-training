@@ -1,7 +1,9 @@
 """python -m unittest test_rank_models (from this folder)"""
 import unittest
 
-from rank_models import choose, metrics, ranking
+import numpy as np
+
+from rank_models import choose, dedupe, lost, match, metrics, ranking
 
 
 def hit(conf, true=0, pred=0, width=30.0, err=1.0):
@@ -21,6 +23,22 @@ class Rank(unittest.TestCase):
         self.assertEqual((m['far_recall'], m['cross_colour'], m['class_acc'], m['kpt_mean']), (0.5, 0.25, 0.25, 1.5))
         self.assertEqual((m['three_as_other'], m['other_as_three'], m['three_mixups']), (1, 1, 2))
         self.assertAlmostEqual(m['j'], 0.5 - 0.6)
+
+    def test_duplicates(self):
+        def box(x, conf, cls):
+            return [x, 0, x + 100, 100, conf, cls] + [0, 0, 2] * 4
+        # IoU with the first box: 0.67 (other class, dropped), 0.54 (kept).
+        rows = np.array([box(0, 0.9, 1), box(20, 0.8, 5), box(30, 0.7, 1), box(300, 0.6, 2)], float)
+        self.assertEqual(dedupe(rows)[:, 4].tolist(), [0.9, 0.7, 0.6])
+        self.assertEqual(dedupe(rows[::-1])[:, 4].tolist(), [0.9, 0.7, 0.6])
+        self.assertEqual(len(dedupe(rows[:0])), 0)
+        # Chain: the third box overlaps only the dropped second one, so it stays.
+        self.assertEqual(dedupe(np.array([box(0, 0.9, 1), box(20, 0.8, 1), box(40, 0.7, 1)], float))[:, 4].tolist(), [0.9, 0.7])
+        labels = np.array([[0, 0, 100, 100], [20, 0, 120, 100]], float)
+        args = labels, [1, 5], np.full((2, 4, 3), 2.0), [30.0, 30.0], 1.0, 10
+        a, b = match(rows, *args), match(dedupe(rows), *args)
+        self.assertEqual([m and m['label'] for _, m in a], [10, 11, None, None])
+        self.assertEqual((lost(a, b, 0.75), lost(a, b, 0.5), lost(a, b, 0.85)), (1, 0, 0))
 
     def test_highest_passing_threshold(self):
         self.assertEqual(choose([row(0.25), row(0.35), row(0.45, recall=0.90)])['conf'], 0.35)

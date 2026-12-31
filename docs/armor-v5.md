@@ -57,3 +57,4 @@ The gate profile is identical to v4's.
 
 - `export_onnx.py` writes the static ONNX. Use it instead of a plain export, which can write the raw head without an error.
 - `rank_models.py` scores candidates on each test set and applies the minimums and ranking described at its top.
+  The official score takes the output as is; a second table drops the less confident of two boxes with IoU 0.6 or more.
