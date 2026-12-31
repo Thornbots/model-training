@@ -83,6 +83,54 @@ pub fn light_bars(g: &Geometry) -> [Mesh; 2] {
     [cuboid([-x, 0.0, z], size), cuboid([x, 0.0, z], size)]
 }
 
+/// Triangle strip between two closed loops of equal length, flat shaded.
+fn stitch(m: &mut Mesh, a: &[V3], b: &[V3]) {
+    let n = a.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let base = m.positions.len() as u32;
+        m.positions.extend([f(a[i]), f(a[j]), f(b[j]), f(b[i])]);
+        // Loops run clockwise seen from the front: wind outward.
+        m.indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+}
+
+/// 2027 LED armor housing, 141 x 125 x 22 mm: side bumps, cut corners, sloped front
+/// edges and a chamfered window opening. The window centre is the origin, so the front
+/// surface is at z = +recess. Dimensions in mm, measured from the published drawings.
+pub fn led_housing(recess_mm: f64) -> Mesh {
+    let full = |r: &[(f64, f64, f64)]| -> Vec<V3> {
+        let right = r.iter().map(|&(x, y, z)| (x, y, z));
+        let left = r.iter().rev().map(|&(x, y, z)| (-x, y, z));
+        right.chain(left).map(|(x, y, z)| [x / 1000.0, y / 1000.0, (z + recess_mm) / 1000.0]).collect()
+    };
+    // Right half from the top; z relative to the front surface.
+    let half = |p: [(f64, f64, f64); 4]| -> Vec<(f64, f64, f64)> {
+        p.iter().copied().chain(p.iter().rev().map(|&(x, y, z)| (x, -y, z))).collect()
+    };
+    let at = |p: [(f64, f64); 4], z: f64| p.map(|(x, y)| (x, y, z));
+    let outline = [(58.8, 62.5), (67.5, 53.8), (67.5, 30.2), (70.5, 26.9)];
+    let back = full(&half(at(outline, -22.0)));
+    let shoulder = full(&half([(58.8, 62.5, -1.9), (67.5, 53.8, -1.9), (67.5, 30.2, -1.6), (70.5, 26.9, -4.8)]));
+    let front = full(&half([(54.6, 56.6, 0.0), (64.1, 47.1, 0.0), (64.1, 29.6, 0.0), (61.9, 26.0, 0.0)]));
+    // Window octagon with two extra points per side so every loop has 16 vertices.
+    let window = |hw: f64, hh: f64, z: f64| full(&half(at([(hw - 7.0, hh), (hw, hh - 7.0), (hw, 29.6), (hw, 26.0)], z)));
+    let chamfer = window(59.5, 51.95, 0.0);
+    let lip = window(57.65, 50.1, -0.8);
+    let inner = window(57.65, 50.1, -recess_mm - 0.5);
+    let mut m = Mesh::default();
+    for pair in [[&back, &shoulder], [&shoulder, &front], [&front, &chamfer], [&chamfer, &lip], [&lip, &inner]] {
+        stitch(&mut m, pair[0], pair[1]);
+    }
+    // Back cover.
+    let base = m.positions.len() as u32;
+    m.positions.extend(back.iter().map(|p| f(*p)));
+    for i in 1..back.len() as u32 - 1 {
+        m.indices.extend([base, base + i, base + i + 1]);
+    }
+    m
+}
+
 /// Procedural backing plate behind z = 0.
 pub fn plate(g: &Geometry) -> Mesh {
     cuboid(

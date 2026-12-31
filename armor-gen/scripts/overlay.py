@@ -5,7 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-NAMES = ['blue_1', 'blue_2', 'blue_3', 'blue_sentry', 'red_1', 'red_2', 'red_3', 'red_sentry']
+NAMES = ['blue_1', 'blue_4', 'blue_3', 'blue_7', 'red_1', 'red_4', 'red_3', 'red_7']
 KP_COLOURS = [(0, 255, 255), (255, 0, 255), (0, 255, 0), (255, 128, 0)]  # TL TR BR BL (BGR)
 
 

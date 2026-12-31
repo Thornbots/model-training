@@ -18,6 +18,10 @@ ported from v8 (`blender/render_armor.py`).
 | `scripts/eval_gate.py`, `scripts/eval_real_val.py` | Synthetic gate/test and real-set evaluation |
 | `scripts/overlay.py` | Label overlays for spot checks |
 | `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
+| `config/armor_v5.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
+| `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
+| `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
+| `scripts/panel_crops.py`, `first_sheet.py` | Panel close-ups with labels |
 
 ## Usage
 
@@ -43,9 +47,9 @@ gets `images/` (JPEG), `labels/` (YOLO pose: class, box, 4 × `x y v`) and
 right, y down, z forward; class, team, face set). Empty frames have empty
 labels; blank or unlit panels are never labelled.
 
-The label check reprojects each sidecar's keypoints with the stored field of
+The label check verifies panel size and corner order from the sidecar, reprojects its keypoints with the stored field of
 view and fails on any visible keypoint more than 0.5 px from its label, any
-label out of TL/TR/BR/BL image order, or any blank-face label.
+label out of TL/TR/BR/BL panel order, any panel kind no class shows, or any blank-face label.
 
 ## Outputs of `build`
 

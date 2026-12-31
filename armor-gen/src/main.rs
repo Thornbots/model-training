@@ -59,7 +59,6 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let out = out.canonicalize()?;
     let here = cfg.base_dir.parent().unwrap_or(&cfg.base_dir).to_path_buf();
-    let num_classes = cfg.classes.len() as u32;
     match cli.cmd {
         Cmd::Build => {
             let m = build::run(&cfg, &out)?;
@@ -84,7 +83,7 @@ fn main() -> Result<()> {
                 if !skip_noise {
                     render::apply_noise(&cfg, &noise, &split, &dir)?;
                 }
-                let s = check::run(&dir, num_classes, 0.5)?;
+                let s = check::run(&dir, &check::Rules::new(&cfg, 0.5)?)?;
                 println!(
                     "{}: {} images ({} empty), {} panels, {} keypoints within 0.5 px (max {:.3} px)",
                     split.name, s.images, s.empty_images, s.panels, s.keypoints, s.max_error_px
@@ -92,7 +91,7 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Check { dir, tolerance_px } => {
-            let s = check::run(&dir, num_classes, tolerance_px)?;
+            let s = check::run(&dir, &check::Rules::new(&cfg, tolerance_px)?)?;
             println!(
                 "{}: {} images ({} empty), {} panels, {} keypoints within {tolerance_px} px (max {:.3} px)",
                 dir.display(),
@@ -102,6 +101,7 @@ fn main() -> Result<()> {
                 s.keypoints,
                 s.max_error_px
             );
+            println!("  ceiling views {}, panels {:?}", s.ceiling_views, s.kinds);
         }
     }
     Ok(())

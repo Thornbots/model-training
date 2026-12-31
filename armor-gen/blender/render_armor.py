@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import bpy
+import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
@@ -21,6 +22,11 @@ p.add_argument('--manifest', required=True, type=Path)
 p.add_argument('--split', required=True)
 p.add_argument('--start-index', type=int, default=0)
 p.add_argument('--end-index', type=int, default=None)
+# Per-machine overrides, so one manifest serves every render host.
+p.add_argument('--out', type=Path, help='split output directory')
+p.add_argument('--device', help='OPTIX, CUDA, HIP, METAL or CPU')
+p.add_argument('--sim', type=Path)
+p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 
 M = json.loads(cli.manifest.read_text())
@@ -34,22 +40,24 @@ class Args:
 
 
 a = Args()
-a.output = Path(SPLIT['output'])
+a.output = cli.out or Path(SPLIT['output'])
 a.count = SPLIT['count']
 a.seed = SPLIT['seed']
 a.heldout = PROFILE.get('heldout', False)
 a.hard = PROFILE.get('hard', False)
 a.bright = PROFILE.get('bright', False)
 a.off_panels = PROFILE.get('off_panels', False)
-a.sim = Path(M['assets']['sim'])
+a.sim = cli.sim or Path(M['assets']['sim'])
 a.hdri = Path(M['assets']['hdri'][PROFILE.get('hdri') or 'train'])
+if cli.hdri:
+    a.hdri = cli.hdri / a.hdri.name
 a.start_index = cli.start_index
 a.end_index = cli.end_index
 a.views_per_scene = M['render']['views_per_scene']
 a.samples = M['render']['samples']
 a.width = M['render']['width']
 a.height = M['render']['height']
-a.device = M['render']['device']
+a.device = cli.device or M['render']['device']
 
 # Profile knobs (None keeps v8's value at the point of use).
 DIST_BANDS = PROFILE.get('distance_bands')
@@ -61,6 +69,11 @@ MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
 OCCLUDER_P = PROFILE.get('occluder_p')
 GLARE_P = PROFILE.get('glare_light_p')
+ORBIT_BANDS = PROFILE.get('orbit_bands')
+RIG_SHARE = PROFILE.get('rig_share') or 0.0
+CONFUSABLE = PROFILE.get('confusable', False)
+LED_STRENGTH = PROFILE.get('led_strength')
+LED = M.get('led')
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
 PITCH_J = RIG_PITCH if RIG_PITCH is not None else 0.28
 ROLL_J = 0.18 * PITCH_J / 0.28
@@ -93,7 +106,7 @@ s.cycles.transparent_max_bounces = 2
 s.cycles.use_denoising = True
 
 configured_device = 'CPU'
-if a.device in ('OPTIX', 'CUDA', 'METAL'):
+if a.device in ('OPTIX', 'CUDA', 'METAL', 'HIP'):
     try:
         prefs = bpy.context.preferences.addons['cycles'].preferences
         prefs.compute_device_type = a.device
@@ -196,10 +209,10 @@ blue_bar_palettes = [
 red_bar_palettes = [
     (1.0, 0.005, 0.005),
     (1.0, 0.07, 0.01),
-    (1.0, 0.20, 0.02),
-    (1.0, 0.28, 0.02),
-    (1.0, 0.42, 0.05),
-    (1.0, 0.48, 0.36),
+    (1.0, 0.10, 0.02),
+    (1.0, 0.05, 0.02),
+    (1.0, 0.12, 0.05),
+    (1.0, 0.18, 0.15),
 ]
 bar_mats = [
     [material(f'bar-b-{i}', col, emission=25.0, roughness=0.2) for i, col in enumerate(blue_bar_palettes)],
@@ -265,7 +278,7 @@ bumper_mats = [
 # The importer converts glTF Y-up to Blender Z-up; rotate back so mesh data is
 # in the panel frame (x right bar, y up the bars, z outward normal).
 GLTF_TO_PANEL = Matrix.Rotation(-math.pi / 2, 4, 'X')
-PANEL_PARTS = ('frame', 'face', 'light_bar_left', 'light_bar_right')
+PANEL_PARTS = ('frame', 'face') if LED else ('frame', 'face', 'light_bar_left', 'light_bar_right')
 panel_templates = {}
 face_mats = []
 for c in M['classes']:
@@ -291,6 +304,9 @@ for c in M['classes']:
             assert len(shared.vertices) == len(parts['frame'].vertices)
             bpy.data.meshes.remove(parts['frame'])
             parts['frame'] = shared
+        if LED:
+            panel_templates[c['id'], face_set] = parts
+            continue
         # Check the axis convention against the manifest keypoints.
         bar = parts['light_bar_right']
         xs = [v.co.x for v in bar.vertices]
@@ -316,6 +332,143 @@ for c in M['classes']:
         fm['face_set'] = face_set
         face_mats.append(fm)
         panel_templates[c['id'], face_set] = parts
+
+
+# --- 2027 LED panels -------------------------------------------------------
+# The window is one dark glossy quad whose emission is a float texture of LED dots.
+# Before each view the dots are redrawn already blurred to that view's pixel
+# footprint (energy preserving), so a few Cycles samples show dots up close and
+# smooth lines far away instead of sampling noise.
+LED_MM_PER_TEXEL = 0.3
+# Linear RGB. RoboMaster's demo video shows red with orange-yellow cores and azure with
+# cyan cores: the second channel only shows where the first one clips.
+LED_COLOURS = (
+    ((0.002, 0.06, 1.0), (0.004, 0.12, 1.0), (0.006, 0.20, 1.0), (0.010, 0.28, 1.0), (0.020, 0.34, 1.0)),
+    ((1.0, 0.010, 0.004), (1.0, 0.018, 0.005), (1.0, 0.028, 0.008), (1.0, 0.040, 0.012), (1.0, 0.026, 0.022)),
+)
+# Share of AgX scenes; the rest clip per channel ("Standard"), as real cameras do on LEDs.
+AGX_P = 0.25 if LED else 0.78
+
+
+class LedSlot:
+    """Reusable material and image for one panel's window."""
+
+    def __init__(self, i):
+        w, h = LED['face_m'][0] * 1000, LED['face_m'][1] * 1000
+        self.nx, self.ny = round(w / LED_MM_PER_TEXEL), round(h / LED_MM_PER_TEXEL)
+        self.xs = (np.arange(self.nx) + 0.5) / self.nx * w - w / 2
+        self.ys = (np.arange(self.ny) + 0.5) / self.ny * h - h / 2
+        self.img = bpy.data.images.new(f'led-{i}', self.nx, self.ny, float_buffer=True, is_data=True)
+        self.mat = material(f'led-window-{i}', (0.01, 0.01, 0.012), roughness=0.1)
+        nd, lk = self.mat.node_tree.nodes, self.mat.node_tree.links
+        tex = nd.new('ShaderNodeTexImage')
+        tex.image = self.img
+        tex.extension = 'EXTEND'
+        bs = nd.get('Principled BSDF')
+        lk.new(tex.outputs['Color'], bs.inputs['Emission Color'])
+        bs.inputs['Emission Strength'].default_value = 1.0
+
+    def draw(self, d, sx, sy):
+        """Splat the LEDs with per-axis blur sigma sx, sy in mm."""
+        s0 = d['sigma0']
+        out = np.zeros((self.ny, self.nx), np.float32)
+        # Dot, then its wide faint halo scattered in the window.
+        for sig, frac in ((s0, 1.0 - d['halo']), (d['halo_mm'], d['halo'])):
+            vx, vy = math.hypot(sig, sx), math.hypot(sig, sy)
+            gx = np.exp(-0.5 * ((self.xs[None] - d['xy'][:, :1]) / vx) ** 2)
+            gy = np.exp(-0.5 * ((self.ys[None] - d['xy'][:, 1:]) / vy) ** 2)
+            out += (gy * (d['amp'] * frac * s0 * s0 / (vx * vy))[:, None]).T @ gx
+        px = np.ones((self.ny, self.nx, 4), np.float32)
+        px[..., :3] = out[..., None] * np.array(d['colour'], np.float32)
+        self.img.pixels.foreach_set(px.ravel())
+        self.img.update()
+
+
+led_slots = []
+led_panels = []  # (panel empty, slot, dots) of the current scene
+robot_leds = {}
+
+
+def led_robot(rng, cls, kind, lit):
+    """Per-robot LED look: colour, brightness, scan state and window finish."""
+    # Only what the field shows: 1, 3, 4 and 7, or a dark panel. Never base, outpost or a bare ring.
+    assert kind in LED['patterns_mm'] and kind == LED_PATTERN[cls], f'panel kind {kind} is not allowed'
+    lo, hi = LED_STRENGTH or next(fs['emission_strength'] for fs in M['face_sets'].values() if fs['style'] == 'led')
+    scan = None
+    if rng.random() < 0.35:
+        # Row or column multiplexing caught by a 3 ms exposure: unmeasured, so varied widely.
+        period = rng.choice((2, 4, 8, 16))
+        scan = dict(axis=rng.choice((0, 1, 1)), period=period, phase=rng.randrange(period),
+                    duty=rng.uniform(0.25, 0.9), dim=rng.uniform(0.12, 0.8))
+    return dict(
+        cls=cls, kind=kind if lit else 'unlit', colour=rng.choice(LED_COLOURS[cls // 4]),
+        strength=math.exp(rng.uniform(math.log(lo), math.log(hi))), sigma0=rng.uniform(0.6, 1.05),
+        halo=rng.uniform(0.0, 0.10) if rng.random() < 0.7 else rng.uniform(0.10, 0.30), halo_mm=rng.uniform(2.0, 6.0),
+        spread=rng.uniform(0.03, 0.18), scan=scan, sigma_px=rng.uniform(0.32, 0.60),
+        # Window tone: near black, or greyed by scattered room light.
+        base=rng.uniform(0.003, 0.03) if rng.random() < 0.6 else rng.uniform(0.03, 0.14), rough=rng.uniform(0.03, 0.35), spec=rng.uniform(0.25, 0.7),
+        coat=rng.uniform(0.0, 0.6) if rng.random() < 0.4 else 0.0)
+
+
+def led_dots(rng, look):
+    """LED centres (mm) and radiances for one panel."""
+    if look['kind'] == 'unlit':
+        return None
+    pattern = LED['patterns_mm'][look['kind']]
+    xy = np.array(LED['border_mm'] + pattern, np.float64)
+    amp = np.array([look['strength'] * max(0.2, rng.gauss(1.0, look['spread'])) for _ in xy])
+    if look['scan']:
+        sc = look['scan']
+        idx = np.round(xy[:, sc['axis']] / 6.43 + 8).astype(int)
+        amp[((idx + sc['phase']) % sc['period']) >= max(1, round(sc['duty'] * sc['period']))] *= sc['dim']
+    if rng.random() < 0.25:
+        for k in rng.sample(range(len(xy)), rng.randint(1, 6)):
+            amp[k] *= rng.choice((0.0, 0.0, 0.25))
+    return dict(xy=xy, amp=amp, **{k: look[k] for k in ('colour', 'sigma0', 'halo', 'halo_mm', 'sigma_px')})
+
+
+def attach_led_window(panel, cls, lit, mount_key):
+    """Give the panel its own window material; panels of one robot share a look."""
+    key = mount_key
+    # Separate streams keep every scene draw identical to the sticker generator's.
+    if key not in robot_leds:
+        rng = random.Random(f'{a.seed}-{cur_scene_idx}-led-{len(robot_leds)}')
+        kind = LED_PATTERN[cls]
+        robot_leds[key] = (rng, led_robot(rng, cls, kind, lit))
+    rng, look = robot_leds[key]
+    while len(led_slots) <= len(led_panels):
+        led_slots.append(LedSlot(len(led_slots)))
+    slot = led_slots[len(led_panels)]
+    bs = slot.mat.node_tree.nodes.get('Principled BSDF')
+    bs.inputs['Base Color'].default_value = (look['base'], look['base'], look['base'] * 1.1, 1)
+    bs.inputs['Roughness'].default_value = look['rough']
+    bs.inputs['Specular IOR Level'].default_value = look['spec']
+    bs.inputs['Coat Weight'].default_value = look['coat']
+    dots = led_dots(rng, look)
+    bs.inputs['Emission Strength'].default_value = 1.0 if dots else 0.0
+    led_panels.append((panel, slot, dots))
+    panel['led_kind'] = look['kind']
+    return slot.mat
+
+
+def update_leds(img_w, img_h):
+    """Redraw every visible window for the current camera."""
+    for panel, slot, dots in led_panels:
+        if dots is None or panel.hide_render:
+            continue
+        mw = panel.matrix_world
+        o = mw @ Vector((0, 0, 0))
+        normal = (mw.to_3x3() @ Vector((0, 0, 1))).normalized()
+        if camera_point(o)[2] < 0.05 or normal.dot((cam.location - o).normalized()) < 0.02:
+            continue
+        c = Vector(project(o, img_w, img_h))
+        # Pixels per mm along the panel's x and y.
+        ax = (Vector(project(mw @ Vector((0.001, 0, 0)), img_w, img_h)) - c).length
+        ay = (Vector(project(mw @ Vector((0, 0.001, 0)), img_w, img_h)) - c).length
+        slot.draw(dots, min(20.0, dots['sigma_px'] / max(ax, 1e-4)), min(20.0, dots['sigma_px'] / max(ay, 1e-4)))
+
+
+LED_PATTERN = {c['id']: c.get('pattern') for c in M['classes']}
 
 
 def pick_face_set(rng):
@@ -474,10 +627,17 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
     assert not blank and not use_large and identity in (0, 1, 2, 3), f'Invalid armor face: identity={identity}'
     face_set = face_set or FACE_MIX[0][0]
     mount = empty('armor mount', parent, mount_loc, mount_rot)
+    if tuple(parent.scale) != (1.0, 1.0, 1.0):
+        # Stretched robot bodies move the mounts but must not stretch the panels.
+        mount.matrix_parent_inverse = Matrix.Diagonal(parent.scale).inverted().to_4x4()
+        mount.location = Vector(mount_loc) * parent.scale
     panel = empty('panel', mount)
     panel.rotation_euler = panel_rotation
     parts = panel_templates[cls, face_set]
     part('armor frame', parts['frame'], panel, mat=fmat)
+    if LED:
+        part('armor face', parts['face'], panel, mat=attach_led_window(panel, cls, lit, parent.name))
+        return panel, face_set
     part('armor face', parts['face'], panel)
     bmat = bar_mat if lit else unlit_bar_mat
     for side in ('light_bar_left', 'light_bar_right'):
@@ -719,8 +879,9 @@ def evaluate_pending(pending, img_w, img_h):
                     clipped_actors.append(actor_root)
                 continue
             partial_clip = True
-        paired = sorted(zip(uv, pts), key=lambda pair: pair[0][1])
-        paired = sorted(paired[:2], key=lambda pair: pair[0][0]) + sorted(paired[2:], key=lambda pair: pair[0][0], reverse=True)
+        # The panel's own corner order (TL TR BR BL with the number upright), whatever the view:
+        # the robot's PnP uses the model's order directly.
+        paired = list(zip(uv, pts))
         visibility = []
         for (px, py), point in paired:
             if not (0 <= px < img_w and 0 <= py < img_h):
@@ -757,9 +918,52 @@ def evaluate_pending(pending, img_w, img_h):
             class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set,
             keypoints_camera=[camera_point(point) for _, point in paired], visibility=visibility,
             position=camera_point(pos), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
+            pattern=panel.get('led_kind'),
             spacing=(pts[1] - pts[0]).length, length=(pts[3] - pts[0]).length,
         ))
     return labels, truth, clipped_actors
+
+
+def unlabelled_panels(img_w, img_h):
+    """Boxes of camera-facing panels that must not be detected (dark ones)."""
+    robots = set(LED_PATTERN.values())
+    out = []
+    for panel, _, _ in led_panels:
+        o = panel.matrix_world @ Vector((0, 0, 0))
+        normal = (panel.matrix_world.to_3x3() @ Vector((0, 0, 1))).normalized()
+        if panel['led_kind'] in robots or panel.hide_render or camera_point(o)[2] < 0.12:
+            continue
+        if normal.dot((cam.location - o).normalized()) <= 0.05:
+            continue
+        xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL))
+        if max(xs) > 0 and max(ys) > 0 and min(xs) < img_w and min(ys) < img_h:
+            out.append(dict(kind=panel['led_kind'], distance=(o - cam.location).length, box=[min(xs), min(ys), max(xs), max(ys)]))
+    return out
+
+
+CLOSE_M, HIGH_M = 1.0, 0.75
+
+
+def close_from_above(loc):
+    """True if a camera above HIGH_M is within CLOSE_M of a panel: a view the sentry never has."""
+    return loc.z > HIGH_M and any((p.matrix_world.translation - loc).length < CLOSE_M + 0.02 for p, _, _ in led_panels)
+
+
+def aim_camera(loc, target, roll_deg):
+    return (target - loc).to_track_quat('-Z', 'Y') @ Matrix.Rotation(math.radians(roll_deg), 3, 'Z').to_quaternion()
+
+
+def set_camera(loc, euler, blur):
+    """Place the camera, keyframed over the shutter when blur = (pitch, yaw) is given."""
+    cam.location = loc
+    cam.rotation_euler = euler
+    if blur:
+        for frame, offset in ((0, -1), (1, 0), (2, 1)):
+            cam.rotation_euler = Euler((euler.x + offset * blur[0], euler.y, euler.z + offset * blur[1]), 'XYZ')
+            cam.keyframe_insert(data_path='location', frame=frame)
+            cam.keyframe_insert(data_path='rotation_euler', frame=frame)
+    s.frame_set(1)
+    bpy.context.view_layer.update()
 
 
 vps = max(1, a.views_per_scene)
@@ -786,7 +990,9 @@ for index in range(a.start_index, end_index):
         for link in list(background.inputs['Color'].links):
             world_links.remove(link)
 
-        use_agx = rng.random() < 0.78
+        led_panels.clear()
+        robot_leds.clear()
+        use_agx = rng.random() < AGX_P
         s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
 
         img_w, img_h = rng.choices(RES_CHOICES, RES_WEIGHTS)[0]
@@ -927,7 +1133,8 @@ for index in range(a.start_index, end_index):
             cam_z = rng.uniform(0.22, 1.6)
             target_d = rng.uniform(1.8, 4.5)
             primary_kind = 'empty'
-            aim_z = rng.uniform(1.6, 3.0) if (scene_type == 2 and rng.random() < 0.30) else 0.22
+            # Ceiling-only views: rare, about 0.5% of a split.
+            aim_z = rng.uniform(1.6, 3.0) if (scene_type == 2 and rng.random() < 0.02) else 0.22
         else:
             d_roll = rng.random()
             if DIST_BANDS:
@@ -954,6 +1161,12 @@ for index in range(a.start_index, end_index):
             else:
                 primary_kind = 'sentry'
                 aim_z = 0.20
+
+            # Extra-profile draws use their own stream, so the other profiles' scenes never change.
+            rng_x = random.Random(f'{a.seed}-{scene_idx}-extra')
+            if rng_x.random() < RIG_SHARE:
+                primary_kind = 'rig'
+                aim_z = rng_x.uniform(0.18, 0.55)
 
             vp_roll = rng.random()
             if primary_kind == 'workbench':
@@ -1087,10 +1300,16 @@ for index in range(a.start_index, end_index):
 
         if not is_empty:
             count = rng.choices((1, 2), (6, 4))[0] if target_d < 1.25 else rng.choices((1, 2, 3), (3, 5, 2))[0]
+            if CONFUSABLE:
+                count = max(2, count)
             scene_cls_base = (scene_idx * 3) % 8
             for j in range(count):
                 idx8 = (scene_cls_base + j * 5) % 8
                 cls = ((idx8 // 2) % 4) + 4 * (idx8 % 2)
+                if CONFUSABLE and j:
+                    # Partner of the main target's number: 1 <-> 7, 4 <-> 3.
+                    main = pending[0][1]
+                    cls = (3 - main % 4) + 4 * ((main // 4) ^ (rng_x.random() < 0.6))
                 color, identity = divmod(cls, 4)
                 d_j = target_d if j == 0 else rng.uniform(max(1.0, target_d * 0.85), min(7.0, target_d * 1.7 + 1.0))
                 if j == 0:
@@ -1266,16 +1485,22 @@ for index in range(a.start_index, end_index):
         cur_fwd = st['flat_fwd'].copy()
         cur_right = st['flat_right'].copy()
         cur_d = st['target_d']
+        if first_panel_pos is None:
+            pivot.z = 0.22  # empty scenes look at the floor area where robots would be
         cur_aim_z = pivot.z
         bpy.context.view_layer.update()
         dg_orb = bpy.context.evaluated_depsgraph_get()
         for _attempt in range(8):
             ang_off = rng_v.uniform(-math.pi, math.pi) if st['scene_type'] == 3 else rng_v.uniform(-1.35, 1.35)
+            band_roll = rng_v.random() if ORBIT_BANDS else 0.0
             d_cand = (rng_v.uniform(1.4, 4.6) if is_empty else
+                      next(rng_v.uniform(lo, hi) for cum, lo, hi in ORBIT_BANDS if band_roll < cum or cum >= 1.0) if ORBIT_BANDS else
                       (rng_v.uniform(0.42, 1.1) if rng_v.random() < 0.22 else
                        (rng_v.uniform(1.1, 3.2) if rng_v.random() < 0.55 else rng_v.uniform(3.2, ORBIT_MAX or (8.6 if a.hard else 7.4)))))
             fwd_cand = (Matrix.Rotation(ang_off, 3, 'Z') @ st['flat_fwd']).normalized()
             z_cand = rng_v.uniform(0.14, 1.2) if not is_empty else rng_v.uniform(0.20, 1.5)
+            if d_cand < 1.35:
+                z_cand = 0.14 + (z_cand - 0.14) * 0.34  # close views stay at camera height
             loc_cand = Vector((pivot.x - fwd_cand.x * d_cand, pivot.y - fwd_cand.y * d_cand, z_cand))
             if st['scene_type'] == 2:
                 if abs(loc_cand.x) > st['room_half_x'] - 0.55 or loc_cand.y > st['room_back_y'] - 0.55 or loc_cand.y < -6.5:
@@ -1288,8 +1513,12 @@ for index in range(a.start_index, end_index):
             cur_fwd = fwd_cand
             cur_right = Vector((cur_fwd.y, -cur_fwd.x, 0.0)).normalized()
             cur_d = d_cand
-            cur_aim_z = rng_v.uniform(1.5, 2.9) if (is_empty and st['scene_type'] == 2 and rng_v.random() < 0.32) else pivot.z
+            cur_aim_z = rng_v.uniform(1.5, 2.9) if (is_empty and st['scene_type'] == 2 and rng_v.random() < 0.02) else pivot.z
             break
+
+    bpy.context.view_layer.update()
+    if close_from_above(cur_cam_loc):
+        cur_cam_loc.z = 0.45
 
     s.render.image_settings.quality = rng_v.randint(55, 92)
     target_aim_pt = Vector((cur_cam_loc.x + cur_fwd.x * cur_d, cur_cam_loc.y + cur_fwd.y * cur_d, cur_aim_z)) if (view_idx == 0 or first_panel_pos is None) else first_panel_pos.copy()
@@ -1343,9 +1572,22 @@ for index in range(a.start_index, end_index):
                     temp_hidden.append(actor)
             labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
 
+    # Pulling back can bring the camera over another robot.
+    if close_from_above(cam.location):
+        loc = cam.location.copy()
+        loc.z = 0.45
+        target = first_panel_pos if first_panel_pos is not None else target_aim_pt
+        set_camera(loc, aim_camera(loc, target, cur_roll).to_euler('XYZ'), (d_pitch, d_yaw) if use_mb else None)
+        labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
+
     stem = f'{index:06d}'
     (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
-    (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth), indent=2) + '\n')
+    sidecar = dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth,
+                   camera=dict(height=round(cam.location.z, 4), up_degrees=round(math.degrees(math.asin((cam.matrix_world.to_3x3() @ Vector((0, 0, -1))).normalized().z)), 2)))
+    if LED:
+        update_leds(img_w, img_h)
+        sidecar['unlabelled'] = unlabelled_panels(img_w, img_h)
+    (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
     bpy.ops.render.render(write_still=True)
     for actor in temp_hidden:

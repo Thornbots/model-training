@@ -6,6 +6,8 @@ or not. Per --conf: box recall/precision (IoU >= 0.5, class-agnostic), class
 accuracy on matched boxes (and by plate width), false alarms on empty images and
 unmatched boxes, keypoint error against the labels and IPPE pass rate (all 4
 keypoint conf >= 0.5 and IPPE reprojection <= 3 px, intrinsics from truth/).
+Also recall, class accuracy and keypoint error by distance, accuracy and confusion per
+class, wrong-colour matches, and predictions that land on unlit panels.
 """
 import argparse
 import json
@@ -16,6 +18,11 @@ import numpy as np
 import onnxruntime as ort
 
 WIDTH_BUCKETS = ((0, 10, '<10px'), (10, 20, '10-20px'), (20, 1e9, '20px+'))
+DIST_BUCKETS = ((0, 2, '0-2m'), (2, 4, '2-4m'), (4, 6, '4-6m'), (6, 8, '6-8m'), (8, 1e9, '8m+'))
+
+
+def dist_bucket(d):
+    return next(n for lo, hi, n in DIST_BUCKETS if lo <= d < hi)
 
 
 def read_labels(path: Path, w: int, h: int):
@@ -72,7 +79,8 @@ def main():
     obj = obj[:, :3] * [1, -1, 1]  # panel y-up -> image y-down for IPPE
     obj[:, 2] = 0.0
     st = {c: dict(labels=0, matched=0, preds=0, fp=0, id_ok=0, empty=0, fp_empty=0, ippe=0, kpt_err=[],
-                  width={b[2]: [0, 0] for b in WIDTH_BUCKETS}) for c in a.conf}
+                  width={b[2]: [0, 0] for b in WIDTH_BUCKETS},
+                  dist={b[2]: dict(labels=0, matched=0, id_ok=0, err=[]) for b in DIST_BUCKETS}, cls=np.zeros((8, 9), int), dark=0, on_dark=0) for c in a.conf}
     for ip in imgs:
         bgr = cv2.imread(str(ip))
         h, w = bgr.shape[:2]
@@ -80,15 +88,22 @@ def main():
         f = w / (2 * np.tan(np.radians(truth['hfov_degrees']) / 2))
         K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], np.float64)
         boxes, cids, kpts = read_labels(ip.parent.parent / 'labels' / f'{ip.stem}.txt', w, h)
+        dists = [dist_bucket(float(np.linalg.norm(q['position']))) for q in truth['panels']]
+        dark = np.array([u['box'] for u in truth.get('unlabelled', [])], float).reshape(-1, 4)
         rows = infer(sess, bgr, in_h, in_w)
         for c, s in st.items():
             kept = rows[rows[:, 4] >= c]
             s['labels'] += len(boxes)
             s['preds'] += len(kept)
+            s['dark'] += len(dark)
+            for d, k in zip(dists, cids):
+                s['dist'][d]['labels'] += 1
+                s['cls'][k, 8] += 1
             if not len(boxes):
                 s['empty'] += 1
                 s['fp_empty'] += bool(len(kept))
                 s['fp'] += len(kept)
+                s['on_dark'] += sum(len(dark) > 0 and iou(r[:4], dark).max() >= 0.5 for r in kept)
                 continue
             free = np.ones(len(boxes), bool)
             for r in kept:
@@ -97,18 +112,25 @@ def main():
                 k = int(np.argmax(ov))
                 if ov[k] < 0.5:
                     s['fp'] += 1
+                    s['on_dark'] += len(dark) > 0 and iou(r[:4], dark).max() >= 0.5
                     continue
                 free[k] = False
                 s['matched'] += 1
                 ok = int(r[5]) == cids[k]
                 s['id_ok'] += ok
+                s['cls'][cids[k], int(r[5])] += 1
+                db = s['dist'][dists[k]]
+                db['matched'] += 1
+                db['id_ok'] += ok
                 bw = boxes[k, 2] - boxes[k, 0]
                 name = next(n for lo, hi, n in WIDTH_BUCKETS if lo <= bw < hi)
                 s['width'][name][0] += 1
                 s['width'][name][1] += ok
                 pk = r[6:18].reshape(4, 3)
                 vis = kpts[k][:, 2] > 0
-                s['kpt_err'].extend(np.linalg.norm(pk[vis, :2] - kpts[k][vis, :2], axis=1).tolist())
+                err = np.linalg.norm(pk[vis, :2] - kpts[k][vis, :2], axis=1).tolist()
+                s['kpt_err'].extend(err)
+                db['err'].extend(err)
                 if np.all(pk[:, 2] >= 0.5):
                     okp, rv, tv, _ = cv2.solvePnPGeneric(obj, pk[:, :2].astype(np.float64), K, None, flags=cv2.SOLVEPNP_IPPE)
                     if okp and rv:
@@ -128,6 +150,13 @@ def main():
             'false_positives': s['fp'], 'empty_imgs': s['empty'], 'fp_empty_imgs': s['fp_empty'],
             'ippe_pass_rate': s['ippe'] / max(1, s['matched']),
             'kpt_err_px_median': float(np.median(e)), 'kpt_err_px_p90': float(np.percentile(e, 90)),
+            'kpt_err_px_mean': float(e.mean()),
+            'by_distance': {n: dict(labels=b['labels'], recall=b['matched'] / max(1, b['labels']), cls_acc=b['id_ok'] / max(1, b['matched']),
+                                    kpt_err_px_median=float(np.median(b['err'])) if b['err'] else None) for n, b in s['dist'].items()},
+            'by_class': [dict(cls=i, labels=int(c[8]), recall=int(c[:8].sum()) / max(1, int(c[8])), cls_acc=int(c[i]) / max(1, int(c[:8].sum())),
+                              predicted_as=c[:8].tolist()) for i, c in enumerate(s['cls'])],
+            'colour_acc_matched': float(s['cls'][:4, :4].sum() + s['cls'][4:, 4:8].sum()) / max(1, s['matched']),
+            'unlit_panels': s['dark'], 'detections_on_unlit': int(s['on_dark']),
         })
     text = json.dumps({'model': a.model, 'list': str(a.list), 'input_hw': [in_h, in_w], 'results': report}, indent=2)
     if a.out:

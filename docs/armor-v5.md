@@ -1,0 +1,36 @@
+# Armor v5: 2027 LED panels
+
+Generator, data and gate for the 2027 armor panel, which shows its number on an LED grid and has no light bars.
+Results are added when the gate has been run.
+
+## Panel
+
+From RoboMaster's 2027 building specification V1.1.0, through the unofficial
+[rm2027-armor-cad](https://github.com/Nathan-Metko-UMN/rm2027-armor-cad) (about ±0.3 mm; not copied here).
+
+- Housing 141 × 125 × 22 mm, window recessed 2.5 mm, LEDs on a 6.43 mm grid. The 64 border LEDs are always lit.
+- Keypoints TL TR BR BL: the end LEDs of the straight left and right border columns, 0.10931 m apart and 0.08359 m
+  tall. The robot's `armor_geometry.yaml` must change to these values together with the model.
+- Corner order is the panel's own, with the number upright. Up to v4 it was sorted by image height, which scrambled the
+  corners on steep views from above.
+- Label box: border LEDs plus 5 mm.
+- Classes: `blue_1 blue_4 blue_3 blue_7 red_1 red_4 red_3 red_7`. 4 takes the old 2's slot, 7 is the sentry.
+
+## Rendering
+
+Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor_v5.sh`](../armor-gen/run_armor_v5.sh).
+
+- **Dots:** the window's emission is a texture redrawn for each view, already blurred to that view's pixel size. Dots
+  show up close and merge into strokes far away without needing more samples.
+- **Colour:** most scenes clip each colour channel, as the official video does: red with orange-yellow cores, azure with
+  cyan cores.
+- **LED scanning** at the 3 ms exposure is a guess: 35% of robots get partly dimmed rows or columns.
+- **Only what the field shows:** 1, 3, 4, 7 and unlit panels. Base, outpost and border-only panels are rejected by
+  the build and the checker.
+- **Camera:** no views from above 0.75 m within 1 m of a panel; ceiling views at most 1%.
+
+## Data
+
+`armor_sets.py` fixes the test scenes by seed before rendering, so a set published from part of the data cannot leak
+them. The `x_*` splits are open-ended extras: far panels, turned panels, and look-alike numbers under strong light.
+The gate profile is identical to v4's.
