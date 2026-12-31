@@ -2254,6 +2254,9 @@ for index in range(a.start_index, end_index):
                     obj.hide_viewport = True
                 spooky_obj.hide_render = True
                 spooky_obj.hide_viewport = True
+                # Two floors at one height shade each other black.
+                for obj in [o for o in bpy.data.objects if o.name.startswith('spooky-floor')]:
+                    bpy.data.objects.remove(obj, do_unlink=True)
                 scene_type = 3
                 env.image = pick_hdri(rng)
                 env_map.inputs['Rotation'].default_value = (0.0, 0.0, rng.uniform(0.0, 2 * math.pi))

@@ -85,17 +85,17 @@ since the robot's PnP takes one.
 - `config/armor_old.toml` starts from `armor_v5.toml` (`base`), drops the LED
   parts (`remove`) and adds the old panel. Class ids match: the old 2 shares its
   slot with the LED 4, the old sentry with the LED 7.
-- The lit part of each bar is centred on ±67.5 mm. In the AM02 CAD the plate
-  covers the inner 5 mm of the bars, so bars centred there would look 5 mm too
-  far apart.
+- The lit part of each bar is centred on ±65.5 mm and 55 mm long. In the CAD it
+  runs from 62.4 to 68.6 mm out, narrower at the ends
+  (`light_bar_outline_m`), so both kinds use a 0.131 × 0.055 m panel.
 - Bars sit between 2.7 mm deep (CAD) and flush, per robot. That matches how the
   far bar dims with angle in real photos. Bar colours stay inside the real range,
   and AgX is off because it fades bright bars to white.
 - `render_armor.py --truth-only --corners bars` relabels rendered LED images:
-  same classes and boxes, corners at ±67.5 × ±27.5 mm in the LED plane. Check
+  same classes and boxes, corners at ±65.5 × ±27.5 mm in the LED plane. Check
   such a set with `check --bar-corners`. If the real bars measure differently,
-  give both the size in metres: `--bar-size 0.1309 0.0596` and
-  `check DIR --bar-corners 0.1309 0.0596`.
+  give both the size in metres: `--bar-size 0.1340 0.0596` and
+  `check DIR --bar-corners 0.1340 0.0596`.
 - With 0.7 px of corner noise at 2 to 5 m, these corners cost LED panels 0 to
   30% more yaw error and 20 to 55% more range error than their own.
 
