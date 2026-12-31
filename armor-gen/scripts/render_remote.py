@@ -13,6 +13,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+SET_ASIDE = 3  # render_farm.py --ingest: bad content, do not retry
+
 
 def now():
     return datetime.now().astimezone()
@@ -73,9 +75,14 @@ def main() -> None:
                         raise subprocess.CalledProcessError(1, 'checksum', stderr=f'{tag}: checksums differ on the hub')
                     cmd = ['python3', f'{a.hub_root}/armor-gen-src/scripts/render_farm.py', '--root', a.hub_root, '--hosts', f'{a.hub_root}/hosts.json',
                            '--ingest', f'{tag}.{a.host}', '--seconds', f'{dt:.1f}', *(['--push', a.push] if a.push else [])]
-                    subprocess.run(['ssh', '-n', a.hub, shlex.join(cmd)], check=True, capture_output=True, text=True)
+                    r = subprocess.run(['ssh', '-n', a.hub, shlex.join(cmd)], capture_output=True, text=True)
+                    if r.returncode == SET_ASIDE:
+                        print('SET ASIDE', tag, r.stdout[-600:], flush=True)
+                    else:
+                        r.check_returncode()
+                fails = 0
                 with lock:
-                    n[0] += a.size
+                    n[0] += a.size * (r.returncode == 0)
                     with open(ledger, 'a') as f:
                         f.write(f'{split} {start}\n')
                 print(now().isoformat(timespec='seconds'), tag, f'render {dt:.0f}s, total {time.time() - t:.0f}s', n[0], flush=True)

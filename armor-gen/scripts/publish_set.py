@@ -63,7 +63,7 @@ def main() -> None:
         for line in (a.root / part / 'farm/done.jsonl').read_text().splitlines():
             r = json.loads(line)
             if hosts[r['host']].get('approved'):
-                source.update({(r['split'], i): part for i in range(r['start'], r['end'])})
+                source.update({(r['split'], i): part for i in range(r['start'], r['end']) if i not in r.get('dropped', ())})
     for (s, i), part in source.items():
         (items if role(s, i) in items else held)[role(s, i)].append((f'{part}/{s}' if part else s, i))
     if len(items['val_hard']) < VAL_HARD:

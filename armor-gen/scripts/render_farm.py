@@ -8,10 +8,13 @@ chunks cover every training split in proportion plus some val, then some gate; t
 open-ended x_* splits follow, and gate and test scenes are never pushed.
 Every chunk passes `armor-gen check` before it is merged and pushed to the --push
 machines. Train and val images go to <root>/data, test and gate images to <root>/held. Resumable: merged chunks are listed in <root>/farm/done.jsonl.
+An image whose only fault is a close view from above is dropped; its chunk stays. A chunk that
+fails twice is set aside in <root>/farm/failed.jsonl and not retried.
 """
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -82,6 +85,35 @@ def weave_hard(pending, share, done=()):
 
 
 MAX_FAILURES, PAUSE_S = 4, 300  # failures in a row before a machine rests, and for how long
+MAX_TRIES = 2  # failures of one chunk, on any machines, before it is set aside
+MAX_DROP = 0.1  # share of a chunk that may be dropped as close views
+SET_ASIDE = 3  # exit code of --ingest for a chunk with bad content
+
+
+class BadContent(RuntimeError):
+    """The rendered chunk is wrong; the machine is not to blame."""
+
+
+def lost_connection(e):
+    """ssh exits with 255, rsync with 10, 12, 30, 35 or 255, when the link fails."""
+    return isinstance(e, subprocess.CalledProcessError) and (e.returncode == 255 or e.cmd[0] == 'rsync' and e.returncode in (10, 12, 30, 35))
+
+
+def check_chunk(command, stage):
+    """Run the label check, dropping close views from above. Returns the dropped indices."""
+    dropped, n = [], len(list((stage / 'truth').glob('*.json')))
+    while True:
+        r = subprocess.run([*command, stage], capture_output=True, text=True)
+        if not r.returncode:
+            return dropped
+        image = re.search(r'truth/(\d+)\.json', r.stderr)
+        if not image or 'close view from above' not in r.stderr:
+            raise BadContent(f'label check: {r.stderr[-600:]}')
+        dropped.append(int(image[1]))
+        if len(dropped) > MAX_DROP * n:
+            raise BadContent(f'more than {MAX_DROP:.0%} close views from above: {dropped}')
+        for sub, ext in (('images', 'jpg'), ('labels', 'txt'), ('truth', 'json')):
+            (stage / sub / f'{image[1]}.{ext}').unlink()
 
 
 class Farm:
@@ -101,7 +133,13 @@ class Farm:
                 self.done[r['split'], r['start']] = r
         manifest = json.loads((self.root / 'build/manifest.json').read_text())
         self.all = chunk_order(manifest['splits'], a.chunk, a.first_train, a.first_val, a.first_gate)
-        self.pending = weave_hard([c for c in self.all if c[:2] not in self.done], a.hard_share, self.done)
+        self.failed_file = self.root / 'farm/failed.jsonl'
+        self.tries = defaultdict(int)  # chunk -> failures, on any machine
+        if self.failed_file.exists():
+            for line in self.failed_file.read_text().splitlines():
+                r = json.loads(line)
+                self.tries[r['split'], r['start']] += 1
+        self.pending = weave_hard([c for c in self.all if c[:2] not in self.done and not self.aside(c)], a.hard_share, self.done)
         self.running = {}  # chunk -> [(host, start time)]
         self.fail = defaultdict(int)  # failures in a row
         self.resume = {}  # machine -> when it may work again
@@ -124,6 +162,23 @@ class Farm:
             self.resume[name], self.fail[name] = time.time() + PAUSE_S, 0
             self.log('PAUSED', name, f'{MAX_FAILURES} failures in a row, trying again in {PAUSE_S} s')
 
+    def aside(self, c):
+        return self.tries.get(c[:2], 0) >= MAX_TRIES
+
+    def record_failure(self, name, c, e):
+        """Count a failure against the chunk (unless the link broke) and against the machine (unless the content is bad)."""
+        text = str(getattr(e, 'stderr', '') or e)[-600:]
+        self.log('FAILED', name, c, text)
+        if not lost_connection(e):
+            with self.lock:
+                self.tries[c[:2]] += 1
+                with open(self.failed_file, 'a') as f:
+                    f.write(json.dumps(dict(split=c[0], start=c[1], end=c[2], host=name, content=isinstance(e, BadContent), error=text, at=now())) + '\n')
+            if self.aside(c):
+                self.log('SET ASIDE', c)
+        if not isinstance(e, BadContent):
+            self.failed(name)
+
     def resting(self, name):
         return time.time() < self.resume.get(name, 0)
 
@@ -132,7 +187,7 @@ class Farm:
             if self.pending:
                 c = self.pending.pop(0)
             else:  # duplicate the longest-running chunk of another machine
-                old = sorted((v[0][1], c) for c, v in self.running.items() if len(v) == 1 and v[0][0] != name)
+                old = sorted((v[0][1], c) for c, v in self.running.items() if len(v) == 1 and v[0][0] != name and not self.aside(c))
                 if not old or time.time() - old[0][0] < 90:
                     return None
                 c = old[0][1]
@@ -153,9 +208,9 @@ class Farm:
         """Check a fetched chunk, move it into data/ or held/, record it and push it."""
         split, start, end = c
         tag = f'{split}_{start:06d}'
-        chk = subprocess.run([self.a.checker, '--config', self.a.config, 'check', stage], capture_output=True, text=True)
-        if chk.returncode:
-            raise RuntimeError(f'label check: {chk.stderr[-400:]}')
+        dropped = check_chunk([self.a.checker, '--config', self.a.config, 'check'], stage)
+        if dropped:
+            self.log('DROPPED close views from above', tag, dropped)
         with self.lock:
             if c[:2] in self.done:
                 shutil.rmtree(stage)
@@ -166,11 +221,11 @@ class Farm:
                     d.mkdir(parents=True, exist_ok=True)
                     f.rename(d / f.name)
             shutil.rmtree(stage)
-            rec = dict(split=split, start=start, end=end, host=name, seconds=round(dt, 1), at=now())
+            rec = dict(split=split, start=start, end=end, host=name, seconds=round(dt, 1), at=now(), **({'dropped': dropped} if dropped else {}))
             self.done[c[:2]] = rec
             with open(self.done_file, 'a') as f:
                 f.write(json.dumps(rec) + '\n')
-        with_labels = [i for i in range(start, end) if trainable(split, i)]
+        with_labels = [i for i in range(start, end) if i not in dropped and trainable(split, i)]
         for target in self.a.push if with_labels else ():
             t = self.hosts()[target]
             with self.push_locks[target]:
@@ -206,11 +261,10 @@ class Farm:
                 self.fail[name] = 0
                 self.log(name, c[0], c[1], f'{time.time() - t0:.0f}s', f'{self.images()}/{self.a.target}')
             except Exception as e:
-                self.log('FAILED', name, c, str(getattr(e, 'stderr', '') or e)[-500:])
-                self.failed(name)
+                self.record_failure(name, c, e)
                 with self.lock:
-                    if c[:2] not in self.done and c not in self.pending:
-                        self.pending.insert(0, c)
+                    if c[:2] not in self.done and c not in self.pending and not self.aside(c):
+                        self.pending.insert(8, c)  # after other work, so a second try is not immediate
             finally:
                 with self.lock:
                     left = [r for r in self.running.get(c, []) if r[0] != name]
@@ -219,10 +273,10 @@ class Farm:
                         self.running.pop(c)
 
     def images(self, host=None):
-        return sum(r['end'] - r['start'] for r in list(self.done.values()) if host in (None, r['host']))
+        return sum(r['end'] - r['start'] - len(r.get('dropped', ())) for r in list(self.done.values()) if host in (None, r['host']))
 
     def complete(self):
-        return len(self.done) == len(self.all)
+        return all(c[:2] in self.done or self.aside(c) for c in self.all)
 
     def status(self):
         total = self.a.target
@@ -271,7 +325,12 @@ def ingest(a):
     tag, host = a.ingest.rsplit('.', 1)
     split, start = tag.rsplit('_', 1)
     c = next(c for c in farm.all if c[:2] == (split, int(start)))
-    farm.absorb(host, c, a.seconds, farm.root / 'farm/inbox' / a.ingest)
+    try:
+        farm.absorb(host, c, a.seconds, farm.root / 'farm/inbox' / a.ingest)
+    except BadContent as e:
+        # The same scene renders the same way again, so the sender goes on with other work.
+        farm.record_failure(host, c, e)
+        return SET_ASIDE
 
 
 def main():
@@ -291,7 +350,7 @@ def main():
     p.add_argument('--seconds', type=float, default=1.0, help='with --ingest: its render time')
     a = p.parse_args()
     if a.ingest:
-        ingest(a)
+        return ingest(a)
     else:
         Farm(a).run()
 

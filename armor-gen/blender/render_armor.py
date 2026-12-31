@@ -1343,7 +1343,7 @@ def match_view(rng, pending, img_w, img_h, room):
         edge_on = any(-sum(c * d for c, d in zip(q['normal'], q['position'])) / math.dist(q['position'], (0, 0, 0)) < MATCH_MIN_COS for q in truth)
         # The main robot must show one panel a person can read.
         front = max([panel_width_px(x[6], img_w, img_h) for x in owner['panels'] if labelled(x[6], truth)], default=0)
-        if found and front >= MATCH_FRONT_PX and not clipped and not edge_on and all(covered_share(x[6], graph) <= 0.55 for x in pending if labelled(x[6], truth)):
+        if found and front >= MATCH_FRONT_PX and not clipped and not edge_on and not close_from_above(cam.location) and all(covered_share(x[6], graph) <= 0.55 for x in pending if labelled(x[6], truth)):
             break
         labels = []
     note.update(decoys=match['decoys'], effects=sorted(effects), distance=round(dist, 2), turn_degrees=round(math.degrees(turn), 1), attempts=attempt + 1)

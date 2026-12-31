@@ -1,9 +1,14 @@
 """python -m unittest test_render_farm (from this folder)"""
+import subprocess
+import sys
+import tempfile
+import threading
 import unittest
 from collections import defaultdict
+from pathlib import Path
 
 from armor_sets import role
-from render_farm import MAX_FAILURES, Farm, chunk_order, weave_hard
+from render_farm import MAX_FAILURES, BadContent, Farm, check_chunk, chunk_order, weave_hard
 
 SPLITS = [dict(name=n, count=c) for n, c in (('std', 3000), ('bright', 3000), ('hard', 3000), ('bright_hard', 3000), ('neg', 1500), ('val', 1500), ('gate', 1500),
                                              ('x_std', 15600), ('x_far', 15600), ('x_match_hard', 40000), ('val_hard', 800), ('gate_hard', 800))]
@@ -38,6 +43,42 @@ class Queue(unittest.TestCase):
         self.assertTrue(farm.resting('a'))
         farm.resume['a'] = 0
         self.assertFalse(farm.resting('a'))
+
+    def test_who_is_blamed_for_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            farm = Farm.__new__(Farm)
+            farm.fail, farm.resume, farm.tries, farm.lock = defaultdict(int), {}, defaultdict(int), threading.Lock()
+            farm.log, farm.failed_file = lambda *_: None, Path(d) / 'failed.jsonl'
+            bad, lost, crash = ('x', 0, 100), ('x', 100, 200), ('x', 200, 300)
+            for _ in range(3):
+                farm.record_failure('a', bad, BadContent('corner'))
+            self.assertTrue(farm.aside(bad))
+            self.assertEqual(farm.fail['a'], 0)
+            for _ in range(3):
+                farm.record_failure('b', lost, subprocess.CalledProcessError(255, ['ssh']))
+            self.assertFalse(farm.aside(lost))
+            self.assertEqual(farm.fail['b'], 3)
+            farm.record_failure('a', crash, subprocess.CalledProcessError(1, ['ssh']))
+            farm.record_failure('c', crash, subprocess.TimeoutExpired(['ssh'], 1))
+            self.assertTrue(farm.aside(crash))
+            self.assertEqual((farm.fail['a'], farm.fail['c']), (1, 1))
+
+    def test_only_close_views_are_dropped(self):
+        # Stand-in checker: a truth file holds its own error text; empty means fine.
+        checker = [sys.executable, '-c', "import sys,pathlib\nfor p in sorted(pathlib.Path(sys.argv[1],'truth').iterdir()):\n"
+                   " if p.read_text(): sys.exit(f'Error: {p}: {p.read_text()}')"]
+        for errors, want in (({3: 'close view from above'}, [3]), ({3: 'close view from above', 5: 'class mismatch'}, None),
+                             ({i: 'close view from above' for i in range(3)}, None)):
+            with tempfile.TemporaryDirectory() as d:
+                for sub, ext in (('images', 'jpg'), ('labels', 'txt'), ('truth', 'json')):
+                    (Path(d) / sub).mkdir()
+                    for i in range(20):
+                        (Path(d) / sub / f'{i:06d}.{ext}').write_text(errors.get(i, '') if sub == 'truth' else '')
+                if want is None:
+                    self.assertRaises(BadContent, check_chunk, checker, Path(d))
+                else:
+                    self.assertEqual(check_chunk(checker, Path(d)), want)
+                    self.assertEqual(len(list(Path(d).glob('*/*'))), 57)
 
 
 if __name__ == '__main__':
