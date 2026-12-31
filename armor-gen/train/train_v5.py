@@ -144,21 +144,28 @@ class ClassWeights:
         return out
 
 
+class Watched(torch.nn.Module):
+    """A label assigner that remembers its last result for the class loss."""
+
+    def __init__(self, inner):
+        super().__init__()
+        self.inner, self.last = inner, None
+
+    def forward(self, *args, gt_kpts, **kw):
+        r = self.inner(*args, gt_kpts=gt_kpts, **kw)
+        self.last = r[3].bool(), r[4], gt_kpts
+        return r
+
+
 def patch_class_loss(criterion, rule):
     """Route the class loss of both YOLO26 heads through `rule`."""
+
+    def patch(head):
+        head.assigner, raw = Watched(head.assigner), head.bce
+        head.bce = lambda scores, targets: rule(raw(scores, targets), scores, targets, *head.assigner.last)
+
     for head in (criterion.one2many, criterion.one2one):
-        inner, seen = head.assigner, {}
-
-        class Spy(torch.nn.Module):
-            def forward(self, pd_scores, pd_bboxes, anc, labels, boxes, mask, **kw):
-                r = inner(pd_scores, pd_bboxes, anc, labels, boxes, mask, **kw)
-                seen.update(fg=r[3].bool(), idx=r[4], kpts=kw['gt_kpts'])
-                return r
-
-        def bce(scores, targets, _raw=head.bce, _seen=seen):
-            return rule(_raw(scores, targets), scores, targets, _seen['fg'], _seen['idx'], _seen['kpts'])
-
-        head.assigner, head.bce = Spy(), bce
+        patch(head)
 
 
 def make_trainer(recipe: dict, rule=None):

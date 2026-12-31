@@ -287,7 +287,7 @@ profile = "x_confuse"
 count = 1000
 seed = 5411
 
-# What the first mixed model took for panels in real photos and the sentry can meet.
+# Screens with text and plain red signs by the wall: taken for panels in real photos, and the sentry can meet them.
 [profiles.x_signs]
 bright = true
 objects = true
@@ -295,5 +295,5 @@ signs = true
 [[splits]]
 name = "old2_signs"
 profile = "x_signs"
-count = 3000
+count = 1500
 seed = 5420

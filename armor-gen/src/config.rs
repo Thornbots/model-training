@@ -242,7 +242,7 @@ pub struct Profile {
     /// Plain coloured venue objects on shelves, tables and stacks; lit robots in half the scenes.
     #[serde(default)]
     pub objects: bool,
-    /// With `objects`: screens, light strips, exit and warning signs and round badges among them.
+    /// With `objects`: screens with text and red signs with a round badge, by the wall.
     #[serde(default)]
     pub signs: bool,
     /// Objects views with 7 to 36% of the frame at full white.
