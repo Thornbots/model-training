@@ -24,6 +24,7 @@ skip_objects = ["Solid002", "Solid003"]
 
 [geometry.sticker_panel]
 bar_strength = [1.5, 40.0]
+bar_front_m = [-0.0027, 0.0]    # CAD recess to flush: matches how real far bars dim with angle
 
 [face_sets.sticker]
 dir = "${ARMOR_ASSETS}/image"

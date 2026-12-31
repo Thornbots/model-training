@@ -88,6 +88,9 @@ since the robot's PnP takes one.
 - The lit part of each bar is centred on ±67.5 mm. In the AM02 CAD the plate
   covers the inner 5 mm of the bars, so bars centred there would look 5 mm too
   far apart.
+- Bars sit between 2.7 mm deep (CAD) and flush, per robot. That matches how the
+  far bar dims with angle in real photos. Bar colours stay inside the real range,
+  and AgX is off because it fades bright bars to white.
 - `render_armor.py --truth-only --corners bars` relabels rendered LED images:
   same classes and boxes, corners at ±67.5 × ±27.5 mm in the LED plane. Check
   such a set with `check --bar-corners`.

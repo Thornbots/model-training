@@ -55,6 +55,8 @@ pub struct Geometry {
 pub struct StickerPanel {
     /// Range of the bars' brightness on screen, 1 = full scale, log-uniform per material and scene.
     pub bar_strength: [f64; 2],
+    /// Range of the bars' front surface above the plate, per robot; negative is recessed.
+    pub bar_front_m: [f64; 2],
 }
 
 /// LED dot grid behind a recessed window. The panel origin is the window centre;

@@ -90,6 +90,13 @@ ROLL_J = 0.18 * PITCH_J / 0.28
 
 KP = M['keypoints']
 KP_LOCAL = [Vector(k) for k in KP['keypoints_panel_m']]
+
+
+def bar_ends(panel):
+    """Corners in the panel's own frame; old panels differ in how deep their bars sit."""
+    return [k + Vector((0, 0, panel.get('bar_dz', 0.0))) for k in KP_LOCAL]
+
+
 BOX_LOCAL = [Vector(k) for k in KP['label_box_panel_m']]
 GEOM = KP['geometry']
 SPACING = GEOM['light_bar_spacing_m']
@@ -509,9 +516,9 @@ def bar_look(rng, color):
     lo, hi = PROFILE.get('bar_strength') or STICKER['bar_strength']
     level = math.exp(rng.uniform(math.log(lo), math.log(hi)))
     if color == 0:
-        return dict(color=0, level=level, second=rng.uniform(0.48, 0.92), third=math.exp(rng.uniform(math.log(0.006), math.log(0.42))))
-    green = math.exp(rng.uniform(math.log(0.03), math.log(0.55)))
-    blue = green * rng.uniform(0.30, 1.15)
+        return dict(color=0, level=level, second=rng.uniform(0.60, 0.95), third=math.exp(rng.uniform(math.log(0.003), math.log(0.22))))
+    green = math.exp(rng.uniform(math.log(0.05), math.log(0.36)))
+    blue = green * rng.uniform(0.30, 1.0)
     return dict(color=1, level=level, second=min(green, 0.10 + 1.2 * blue), third=blue)  # never amber
 
 
@@ -714,8 +721,11 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
     if STICKER:
         led_panels.append((panel, None, None))
         panel['led_kind'], panel['bar_mat'] = LED_PATTERN[cls] if lit else 'unlit', bmat.name
+        front = random.Random(f'{a.seed}-{cur_scene_idx}-{parent.location.x:.4f}-bars').uniform(*STICKER['bar_front_m'])
+        panel['bar_dz'] = front - GEOM['light_bar_front_m']
     for side in ('light_bar_left', 'light_bar_right'):
-        part('bar', parts[side], panel, mat=bmat)
+        bar = part('bar', parts[side], panel, mat=bmat)
+        bar.location.z += panel.get('bar_dz', 0.0)
     return panel, face_set
 
 
@@ -932,7 +942,7 @@ def evaluate_pending(pending, img_w, img_h):
             continue
         if actor_root is not None and (actor_root.name not in bpy.data.objects or actor_root.hide_render):
             continue
-        pos = panel.matrix_world @ Vector((0, 0, KP_LOCAL[0].z))
+        pos = panel.matrix_world @ Vector((0, 0, bar_ends(panel)[0].z))
         pos_cam = camera_point(pos)
         if pos_cam[2] <= 0.12:
             continue
@@ -940,7 +950,7 @@ def evaluate_pending(pending, img_w, img_h):
         to_cam = cam.location - pos
         if to_cam.length <= 0.12 or normal.dot(to_cam.normalized()) <= 0.05:
             continue
-        pts = [panel.matrix_world @ k for k in KP_LOCAL]
+        pts = [panel.matrix_world @ k for k in bar_ends(panel)]
         pts_cam = [camera_point(point) for point in pts]
         if any(pc[2] <= 0.05 for pc in pts_cam):
             continue
@@ -987,7 +997,7 @@ def evaluate_pending(pending, img_w, img_h):
 def label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_w, img_h):
     """One panel's YOLO-pose line and truth entry."""
     x0, y0, x1, y1 = box
-    pts = [panel.matrix_world @ k for k in KP_LOCAL]
+    pts = [panel.matrix_world @ k for k in bar_ends(panel)]
     kpt_fields = []
     for (x, y), vis in zip(uv, visibility):
         kpt_fields.extend([x / img_w, y / img_h, vis] if vis else [0.0, 0.0, 0])
@@ -999,7 +1009,7 @@ def label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_
     return label, dict(
         class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set,
         keypoints_camera=[camera_point(point) for point in pts], visibility=visibility,
-        position=camera_point(panel.matrix_world @ Vector((0, 0, KP_LOCAL[0].z))), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
+        position=camera_point(panel.matrix_world @ Vector((0, 0, bar_ends(panel)[0].z))), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
         pattern=panel.get('led_kind'),
         spacing=(pts[1] - pts[0]).length, length=(pts[3] - pts[0]).length,
     )
@@ -1061,14 +1071,14 @@ def add_left_out(pending, labels, truth, img_w, img_h):
         entry = next((q for q in pending if q[6] == panel), None)
         assert entry, f'lit panel {panel.name} is not in the scene list'
         _, cls, color, identity, face_set, _, _ = entry
-        ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in BOX_LOCAL + KP_LOCAL)
+        ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in BOX_LOCAL + bar_ends(panel))
         box = seen
         if ahead:
             xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL))
             box = [max(0.0, min(xs)), max(0.0, min(ys)), min(float(img_w), max(xs)), min(float(img_h), max(ys))]
         if ahead and facing >= LABEL_MIN_COS and share >= LABEL_SHARE and min(box[2] - box[0], box[3] - box[1]) >= LABEL_MIN_PX:
             uv, visibility = [], []
-            for k in KP_LOCAL:
+            for k in bar_ends(panel):
                 point = panel.matrix_world @ k
                 x, y = project(point, img_w, img_h)
                 ray = point - cam.location
@@ -1973,7 +1983,7 @@ for index in range(a.start_index, end_index):
 
         led_panels.clear()
         robot_leds.clear()
-        use_agx = rng.random() < AGX_P and not OVEREXPOSED  # AgX fades bright colours
+        use_agx = rng.random() < AGX_P and not OVEREXPOSED and not STICKER  # AgX fades bright colours
         s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
 
         img_w, img_h = rng.choices(RES_CHOICES, RES_WEIGHTS)[0]
