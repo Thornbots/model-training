@@ -151,6 +151,8 @@ class ArmorDomainTransformV9:
                 new_w = np.maximum(0.0, clipped[:, 2] - clipped[:, 0])
                 new_h = np.maximum(0.0, clipped[:, 3] - clipped[:, 1])
                 keep = (new_w >= 4.0) & (new_h >= 4.0) & ((new_w * new_h) >= 0.35 * orig_areas * scale_y)
+                mark = cls.reshape(-1) % 1 != 0  # an x.5 class marks a place that doesn't count; it has no corners
+                keep |= mark & (new_w > 0) & (new_h > 0)
                 bboxes = clipped[keep]
                 cls = cls[keep]
                 if segs is not None and len(segs) == len(keep):
@@ -163,7 +165,7 @@ class ArmorDomainTransformV9:
                         kpts[..., 0] = np.where(oob, 0.0, kpts[..., 0])
                         kpts[..., 1] = np.where(oob, 0.0, kpts[..., 1])
                         kpts[..., 2] = np.where(oob, 0.0, kpts[..., 2])
-                        k_ok = (kpts[..., 2] > 0).sum(axis=-1) >= 2
+                        k_ok = ((kpts[..., 2] > 0).sum(axis=-1) >= 2) | mark[keep]
                         bboxes = bboxes[k_ok]
                         cls = cls[k_ok]
                         kpts = kpts[k_ok]
@@ -195,6 +197,8 @@ class ArmorDomainTransformV9:
                 new_w = np.maximum(0.0, clipped[:, 2] - clipped[:, 0])
                 new_h = np.maximum(0.0, clipped[:, 3] - clipped[:, 1])
                 keep = (new_w >= 4.0) & (new_h >= 4.0) & ((new_w * new_h) >= 0.35 * orig_areas * scale_x)
+                mark = cls.reshape(-1) % 1 != 0  # an x.5 class marks a place that doesn't count; it has no corners
+                keep |= mark & (new_w > 0) & (new_h > 0)
                 bboxes = clipped[keep]
                 cls = cls[keep]
                 if segs is not None and len(segs) == len(keep):
@@ -207,7 +211,7 @@ class ArmorDomainTransformV9:
                         kpts[..., 0] = np.where(oob, 0.0, kpts[..., 0])
                         kpts[..., 1] = np.where(oob, 0.0, kpts[..., 1])
                         kpts[..., 2] = np.where(oob, 0.0, kpts[..., 2])
-                        k_ok = (kpts[..., 2] > 0).sum(axis=-1) >= 2
+                        k_ok = ((kpts[..., 2] > 0).sum(axis=-1) >= 2) | mark[keep]
                         bboxes = bboxes[k_ok]
                         cls = cls[k_ok]
                         kpts = kpts[k_ok]

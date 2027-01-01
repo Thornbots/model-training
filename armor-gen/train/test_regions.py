@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Regions that don't count, and the softer corner loss of thin panels."""
+import tempfile
 import types
 import unittest
+from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 from ultralytics.nn.tasks import PoseModel
+from ultralytics.cfg import get_cfg
 from ultralytics.utils import DEFAULT_CFG
 from ultralytics.utils.instance import Instances
 
-from train_v5 import Smear, patch_regions, patch_thin, widen
+from train_v5 import COMMON, RECIPES, Smear, check_labels, make_trainer, patch_regions, patch_thin, read_regions, widen
 
 H, W = 96, 160
 
@@ -86,6 +90,72 @@ class RegionsTest(unittest.TestCase):
         a, b = self.run_loss([thin], thin=0.5)[0], self.run_loss([thin])[0]
         self.assertTrue(np.isfinite(a))
         self.assertNotEqual(a, b)
+
+    def test_marks_survive_the_real_loader_and_every_picture_change(self):
+        """Every panel has a mark of the same size on it: after mosaic, warp and crop each pair must still coincide."""
+        with tempfile.TemporaryDirectory() as d:
+            files = twin_set(Path(d), 12)
+            read_regions()
+            data = loader_set(Path(d), files)
+            check_labels(data, files, True)
+            seen = 0
+            for _ in range(20):
+                b = data.collate_fn([data[i] for i in range(len(data))])
+                seen += twins_apart(b)
+            self.assertGreater(seen, 500)
+
+    def test_a_rejected_picture_stops_the_training(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = twin_set(Path(d), 4)
+            read_regions()
+            label = Path(d) / 'labels/2.txt'
+            label.write_text(label.read_text() + '11.25 0.5 0.5 0.1 0.1' + ' 0' * 12 + '\n')
+            with self.assertRaisesRegex(RuntimeError, 'rejected'):
+                check_labels(loader_set(Path(d), files), files, True)
+            label.write_text('')
+            with self.assertRaisesRegex(RuntimeError, 'add --regions'):
+                check_labels(loader_set(Path(d), files), files, False)
+
+
+def twin_set(root, n):
+    """Pictures with three panels each and a region on every panel."""
+    rng, files = np.random.default_rng(3), []
+    for part in ('images', 'labels'):
+        (root / part).mkdir()
+    for i in range(n):
+        files.append(str(root / f'images/{i}.jpg'))
+        cv2.imwrite(files[-1], rng.integers(0, 255, (540, 960, 3), np.uint8))
+        rows = []
+        for c in range(3):
+            x, y, w, h = *rng.uniform(0.2, 0.8, 2), *rng.uniform(0.05, 0.2, 2)
+            box = f'{x:.6f} {y:.6f} {w:.6f} {h:.6f}'
+            corners = ' '.join(f'{x + a * w / 2:.6f} {y + b * h / 2:.6f} 2' for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)))
+            rows += [f'{c} {box} {corners}', f'11.5 {box}' + ' 0' * 12]
+        (root / f'labels/{i}.txt').write_text('\n'.join(rows) + '\n')
+    return files
+
+
+def loader_set(root, files):
+    """The data set the trainer builds, with recipe A's picture changes."""
+    (root / 'labels.cache').unlink(missing_ok=True)
+    recipe = RECIPES['A']
+    hyp = get_cfg(overrides={**COMMON, **recipe['args'], 'task': 'pose'})
+    hyp.augmentations = recipe['albu']()
+    data = dict(names=dict(enumerate('abcdefghijkl')), nc=12, kpt_shape=[4, 3], flip_idx=[1, 0, 3, 2], channels=3)
+    return make_trainer(recipe, smear=(0.1667, 4, 10, 20)).dataset_cls(
+        img_path=files, imgsz=960, augment=True, hyp=hyp, data=data, task='pose', batch_size=4, stride=32)
+
+
+def twins_apart(b):
+    """Counts the panels in a batch; fails if one has lost its mark or a mark has become a class. A mark may outlive its
+    panel: a panel cut to a sliver loses its label."""
+    cls, box, img = b['cls'].view(-1), b['bboxes'], b['batch_idx']
+    marks = cls == 11.5
+    assert ((cls < 3) & (cls % 1 == 0) | marks).all(), cls
+    for i in (~marks).nonzero().view(-1).tolist():
+        gap = (box[marks & (img == img[i])] - box[i]).abs().amax(1)
+        assert len(gap) and gap.min() < 1e-5, gap
+    return int((~marks).sum())
 
 
 if __name__ == '__main__':

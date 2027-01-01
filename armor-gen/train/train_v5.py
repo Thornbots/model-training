@@ -9,6 +9,7 @@ import argparse
 import collections
 import copy
 import datetime as dt
+import inspect
 import json
 import math
 import os
@@ -26,6 +27,8 @@ import cv2
 import numpy as np
 import torch
 from ultralytics import YOLO
+from ultralytics.data import dataset as yolo_dataset
+from ultralytics.data import utils as yolo_utils
 from ultralytics.data.augment import RandomPerspective
 from ultralytics.data.dataset import YOLODataset
 from ultralytics.nn.tasks import PoseModel
@@ -227,6 +230,33 @@ class Regions:
             for p in (points, middle[i]):
                 self.free[i] |= (p[:, 0] > x0) & (p[:, 0] < x1) & (p[:, 1] > y0) & (p[:, 1] < y1)
         self.free &= ~fg
+
+
+def read_regions():
+    """Let the label reader take x.5 classes: the stock one drops the whole picture."""
+    stock, source = 'assert (lb[:, 0] % 1 == 0).all()', inspect.getsource(yolo_utils.verify_image_label)
+    if source.count(stock) != 1:
+        raise RuntimeError('this Ultralytics checks label classes differently: read_regions needs another look')
+    scope = vars(yolo_utils).copy()
+    exec(source.replace(stock, 'assert np.isin(lb[:, 0] % 1, (0, 0.5)).all()'), scope)  # noqa: S102
+    yolo_dataset.verify_image_label = scope['verify_image_label']
+
+
+def check_labels(dataset, listed, regions):
+    """Stop unless every listed picture was read, with every line of its label file."""
+    want, lines = collections.Counter(), {}
+    for f in listed:
+        if f not in lines:
+            label = Path(f.replace('/images/', '/labels/')).with_suffix('.txt')
+            lines[f] = [float(x.split()[0]) for x in set(label.read_text().splitlines()) if x.strip()] if label.is_file() else []
+        want.update(lines[f])
+    got = collections.Counter(float(c) for x in dataset.labels for c in x['cls'].reshape(-1))
+    marks = sum(n for c, n in got.items() if c % 1)
+    print(f'LABELS {len(dataset.labels)} of {len(listed)} pictures read, {sum(got.values()) - marks} panels, {marks} regions', flush=True)
+    if len(dataset.labels) != len(listed) or got != want:
+        raise RuntimeError(f'ALARM: pictures or labels were rejected: read {dict(got)}, label files hold {dict(want)}')
+    if marks and not regions:
+        raise RuntimeError('ALARM: the labels hold regions: add --regions')
 
 
 class RegionAssigner(torch.nn.Module):
@@ -470,6 +500,8 @@ def main() -> None:
     run_in_fp32(set(a.fp32_layers))
 
     def on_start(t):
+        for loader, part in ((t.train_loader, 'train'), (t.test_loader, 'val')):
+            check_labels(loader.dataset, Path(t.data[part]).read_text().split(), a.regions)
         report['r'] = ValReport(t.data['val'], out, device=t.device)
         for extra in sorted(Path(a.data).parent.glob('val-*.txt')):  # one more report per list, such as val-hard or val-old
             k = extra.stem.removeprefix('val-')
@@ -523,6 +555,8 @@ def main() -> None:
         model.add_callback(ev, fn)
     status.write(force=True, total=a.epochs, note='starting')
     try:
+        if a.regions:
+            read_regions()
         trainer = make_trainer(recipe, rule, alarm, a.smear, a.regions, a.thin)
         if a.resume:
             model.train(resume=True, trainer=trainer, augmentations=recipe['albu']())
