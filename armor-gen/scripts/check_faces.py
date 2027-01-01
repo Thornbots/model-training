@@ -54,6 +54,13 @@ def glow(crop):
     return None if abs(m) < 12 or float(np.abs(d[top]).mean()) > 1.5 * abs(m) else m
 
 
+def dots(crop):
+    """Like glow(), but of an LED panel's lit dots against its dark gaps, so that a colored lamp mirrored in it does not count."""
+    d, light = (crop[..., 2] - crop[..., 0]).ravel(), crop.sum(2).ravel()
+    order = np.argsort(light)
+    return float(d[order[-len(d) // 5:]].mean() - d[order[:len(d) // 5]].mean())
+
+
 def main():
     if sys.argv[1] == 'learn':
         items = [c for d in sys.argv[3:] for c in crops(d)]
@@ -76,7 +83,8 @@ def main():
             gap = best[seen] - best.get(c['number'], -1)
             hue = glow(c['crop'])
             dark = float(np.ptp(cv2.GaussianBlur(c['crop'].max(2), (3, 3), 0))) < 14
-            if hue is not None and (hue > 0) != (c['colour'] == 'red'):
+            red = c['colour'] == 'red'
+            if hue is not None and (hue > 0) != red and (lib['sticker'] or (dots(c['crop']) > 0) != red):
                 bad.append((c['where'], f"shows {'red' if hue > 0 else 'blue'}, record says {c['colour']}"))
             if dark or best[seen] < 0.6 or seen != c['number'] and gap < 0.08:
                 unclear += 1
