@@ -528,7 +528,9 @@ impl Config {
                 || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
                 || (p.close.is_some() || !p.fields.is_empty()) && p.sequence.is_none()
                 || p.fields.values().sum::<f64>() > 1.0
-                || p.fields.iter().any(|(k, v)| !["arcc_2026", "arcc_s2"].contains(&k.as_str()) || !(*v >= 0.0))
+                || p.fields
+                    .iter()
+                    .any(|(k, v)| !["arcc_2026", "arcc_s2"].contains(&k.as_str()) || !(*v >= 0.0))
             {
                 bail!(
                     "profile {}: sequence and depth need robots, and a sequence has no objects, match_hard or reach",

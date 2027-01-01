@@ -37,11 +37,13 @@ p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI se
 p.add_argument('--bar-size', type=float, nargs=2, default=(0.131, 0.055), metavar=('SPACING', 'LENGTH'), help='old light bars in metres, for --corners bars')
 p.add_argument('--corners', choices=('native', 'bars'), default='native', help="bars: label LED panels where an old panel's light bar ends would be; needs --truth-only")
 p.add_argument('--fresh', action='store_true', help='load every picture from nothing: slow, to check the fast way against')
+p.add_argument('--show', type=Path, help='plan of one long clip (robots, towers, camera) in place of a drawn scene; every panel is of the manifest\'s kind')
 p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 assert cli.corners == 'native' or cli.truth_only, '--corners bars only rewrites labels'
 
 M = json.loads(cli.manifest.read_text())
+SHOW = json.loads(cli.show.read_text()) if cli.show else None
 MANIFEST_DIR = cli.manifest.parent
 SPLIT = next(sp for sp in M['splits'] if sp['name'] == cli.split)
 PROFILE = M['profiles'][SPLIT['profile']]
@@ -696,7 +698,7 @@ arena_mats = {
     'tape_green': material('green tape', (0.06, 0.58, 0.10), roughness=0.45),
 }
 arena_arcc = []
-FIELDS = PROFILE.get('fields') or {}  # share of scenes on each
+FIELDS = {SHOW['field']: 1.0} if SHOW else PROFILE.get('fields') or {}  # share of scenes on each
 for name, mat in arena_mats.items():
     data = load_stl(a.sim / 'world/arcc_s2_3v3/meshes' / f'visual_{name}.stl')
     obj = bpy.data.objects.new(f'arena-{name}', data)
@@ -947,9 +949,9 @@ def build_aluminum_robot(location, yaw, spin, color, rng, lit=True):
 bots = []  # every robot of the current scene with its four panels front, left, back, right
 
 
-def make_robot(location, yaw, color, cls, rng, lit=True, spin=0.0, parent=None):
+def make_robot(location, yaw, color, cls, rng, lit=True, spin=0.0, parent=None, design=None):
     """A robot from ROBOTS with four panels of one number and colour; returns (root, its entries for `pending`)."""
-    identity, design = cls % 4, rng.choice(ROBOTS)
+    identity, design = cls % 4, design or rng.choice(ROBOTS)
     bmat, fmat = rng.choice(bar_mats[color]) if lit else unlit_bar_mat, rng.choice(frame_mats)
     if design == 'sentry_cad':
         root = build_sentry_robot(location, yaw, 0.0, color, rng, lit=lit)
@@ -973,7 +975,7 @@ def make_robot(location, yaw, color, cls, rng, lit=True, spin=0.0, parent=None):
     entries, number = [], record.NUMBERS['old' if STICKER else 'led'][identity]
     if STICKER and number == '2':  # a class of two numbers; two alike robots stay alike
         who = 0 if seq.get('twins') and len(bots) < 2 else len(bots)
-        number = '4' if random.Random(f'{a.seed}-{cur_scene_idx}-{who}-four').random() < FOURS else '2'
+        number = '4' if random.Random(f'{a.seed}-{cur_scene_idx}-{who}-four').random() < (SHOW['bots'][len(bots)].get('four', 0) if SHOW else FOURS) else '2'
     for m in mounts:
         panel, fs = attach_panel(root, m['xyz'], m['rpy'], cls, color, identity, False, 'sticker_4' if STICKER and number == '4' else False, False, bmat, fmat, lit=lit)
         entries.append((root, cls, color, identity, fs, lit, panel))
@@ -2780,6 +2782,37 @@ def sequence_scene(rng, room):
     return pending
 
 
+def show_scene():
+    """The planned clip: world axes are the field's."""
+    length = (SEQUENCE - 1) * FRAME_S
+    draw = lambda *what: random.Random('-'.join(map(str, ('show', *what))))
+    for obj in field_objs[PLACE]:
+        obj.location, obj.rotation_euler = (0, 0, 0), (0, 0, 0)
+    if PLACE == 'arcc_2026':
+        for slot, mat in zip(field_objs[PLACE][0].material_slots, (floor_mats[SHOW.get('floor', 0)], wall_mats[SHOW.get('wall', 0)])):
+            slot.material = mat
+    seq.update(bots=[], length=length, jump=False, aim=None, twins=False)
+    objs.update(items=[], panels=[])
+    for w in SHOW['towers']:
+        root = empty('obj-tower-root')
+        tower(draw(w['kind'], w['seed']), root, w['kind'])
+        root.location, root.rotation_euler.z = (*w['at'], 0), w['yaw']
+    pending = list(objs['panels'])
+    for i, q in enumerate(SHOW['bots']):
+        _, entries = make_robot((0, 0, 0), 0.0, q['color'], q['color'] * 4 + q['cls'], draw(i), design=q.get('design'))
+        pending.extend(entries)
+        bot = bots[-1]
+        bot['pitch'].rotation_euler.y = min(bot['pitch'].rotation_euler.y, 0.0)
+        path = motion.Path(*q['start'], q['yaw'], motion.Blend(*q['drive']), motion.Blend(*q['spin']))
+        seq['bots'].append(dict(bot=bot, path=path, track=[], rolls=robot_wheels(bot, path, length), hold=q['hold'] and bot['design'] != 'lifter', head=bot['yaw'].rotation_euler.z, sweep=0.0, plane=None, drive='plan', turning='plan'))
+    c = SHOW['camera']
+    seq['eye'] = [motion.Path(*c['start'], 0.0, motion.Blend(*c['drive']), motion.Blend([0.0], [(0.0,)]))]
+    seq['looks'] = [dict(mode='plan', target=None, z=c['z'], yaw=c['yaw'], up=c['up'], turn=motion.Blend(*c['turn']))]
+    seq.update(id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=69.0)
+    bpy.context.view_layer.update()
+    return pending
+
+
 def robot_wheels(bot, path, length):
     """[(wheel, its axle's axis, turn at the start, motion.Roll)] of a robot."""
     bpy.context.view_layer.update()
@@ -2814,6 +2847,11 @@ def sequence_eye(n, t):
     look, path = seq['looks'][n], seq['eye'][n]
     here = path.at(t)
     loc = Vector((here['x'], here['y'], look['z']))
+    if look['mode'] == 'plan':
+        speed = math.hypot(*here['v'])  # a driving robot shakes its camera a little
+        shake = [0.0018 * speed * math.sin(2 * math.pi * f * t + f) for f in (3.1, 4.3, 2.3)]
+        yaw = look['yaw'] + look['turn'].at(t)[0][0] + 0.5 * shake[0]
+        return loc, Matrix.Rotation(yaw - math.pi / 2, 3, 'Z') @ Matrix.Rotation(math.pi / 2 + look['up'] + shake[1], 3, 'X') @ Matrix.Rotation(0.6 * shake[2], 3, 'Z')
 
     def bearing(at, when):
         q = at['path'].at(when)
@@ -2886,7 +2924,7 @@ def sequence_view(n, pending, img_w, img_h):
 
 
 vps = SEQUENCE or max(1, a.views_per_scene)
-if SEQUENCE and (a.start_index % SEQUENCE or end_index % SEQUENCE):
+if SEQUENCE and not SHOW and (a.start_index % SEQUENCE or end_index % SEQUENCE):
     raise SystemExit(f'pictures {a.start_index} to {end_index} would cut a sequence of {SEQUENCE}')
 cur_scene_idx = -1
 instance_index = (a.start_index // vps) * 4
@@ -2914,7 +2952,7 @@ for index in range(a.start_index, end_index):
         led_panels.clear()
         bots.clear()
         robot_leds.clear()
-        use_agx = rng.random() < AGX_P and not OVEREXPOSED and not STICKER  # AgX fades bright colours
+        use_agx = rng.random() < AGX_P and not OVEREXPOSED and not STICKER and not SHOW  # AgX fades bright colours
         s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
 
         img_w, img_h = rng.choices(RES_CHOICES, RES_WEIGHTS)[0]
@@ -2974,6 +3012,8 @@ for index in range(a.start_index, end_index):
 
         if scene_type == 3:
             env.image = pick_hdri(rng)
+            if SHOW:
+                env.image = bpy.data.images.load(str(a.hdri.parent / SHOW['hall']), check_existing=True)
             env_map.inputs['Rotation'].default_value = (0.0, 0.0, rng.uniform(0.0, 2 * math.pi))
             world_links.new(env.outputs['Color'], background.inputs['Color'])
             cube('env-floor', (0, 0, -0.08 if PLACE else -0.04), (26, 26, 0.08), rng.choice(floor_mats))
@@ -3428,7 +3468,7 @@ for index in range(a.start_index, end_index):
             pending = object_scene(random.Random(f'{a.seed}-{scene_idx}-objects'), scene_idx, (room_half_x, room_back_y) if scene_type == 2 else None)
 
         if SEQUENCE:
-            pending = sequence_scene(random.Random(f'{a.seed}-{scene_idx}-sequence'), (room_half_x, room_back_y) if scene_type == 2 else None)
+            pending = show_scene() if SHOW else sequence_scene(random.Random(f'{a.seed}-{scene_idx}-sequence'), (room_half_x, room_back_y) if scene_type == 2 else None)
 
         scene_state = {
             'pending': pending, 'is_empty': is_empty, 'scene_type': scene_type,
@@ -3596,7 +3636,7 @@ for index in range(a.start_index, end_index):
     sequence_note = None
     if SEQUENCE:
         labels, truth, hfov_deg, sequence_note = sequence_view(view_idx, pending, img_w, img_h)
-        s.view_settings.exposure = st['base_exposure'] + (rng_v.uniform(-0.3, 0.3) if seq['jump'] else 0.0)
+        s.view_settings.exposure = st['base_exposure'] + (rng_v.uniform(-0.3, 0.3) if seq['jump'] else SHOW.get('exposure', 0.0) if SHOW else 0.0)
         s.render.image_settings.file_format, s.render.image_settings.compression = 'PNG', 5  # sensor_noise.py makes the JPEG
 
     skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if TRACKED else ([], None)

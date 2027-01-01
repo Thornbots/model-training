@@ -129,6 +129,8 @@ never trained on.
   floor and sight lines from the mesh; robots drive up to 4 m/s there and steer around walls in clips over 1.5 s. The record's `place`
   names the field, `hall` or `room`, and `T_world_field` its pose. `arcc_s2` comes with the sim assets. `arcc_2026` is not in this
   repository: save `world/real_field_assmbly/meshes/Field.stl` of sim commit `c8827f0^` as `assets/fields/arcc_2026.stl`.
+- `--show PLAN.json` with a `_show` split renders one planned clip of 1,080 pictures for showing, never for training or tests:
+  the plan sets field, hall, robots, towers and camera. Every panel is of the manifest's kind, so a clip with both kinds is rendered twice.
 - `scripts/check_record.py DIR...` projects each record back onto its picture and labels and checks sizes, tilt, ids and
   motion. `--sheet OUT.jpg --pick 50` draws them for a look by eye.
 - `scripts/check_faces.py LIBRARY.npz DIR...` reads the number and colour each clear panel shows in the finished picture and

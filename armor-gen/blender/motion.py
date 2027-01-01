@@ -98,7 +98,7 @@ def route(rng, length, place, free, top=4.0, goal=None):
     (x, y), t, h = place, 0.0, rng.uniform(-math.pi, math.pi)
     v = rng.uniform(0.2, 0.7) * top
     v = v * math.cos(h), v * math.sin(h)
-    times, rates = [0.0], [v]
+    times, rates, places, stuck = [0.0], [v], [place], 0
     while t < length + 0.02:
         best, dt = None, rng.uniform(0.35, 0.75)
         here, way = math.atan2(v[1], v[0]), goal and goal(t)
@@ -117,11 +117,18 @@ def route(rng, length, place, free, top=4.0, goal=None):
             score = speed + 0.3 * top * rng.random() - (0.6 * math.dist(way, end[1:]) if way else 0.0)
             if best is None or score > best[0]:
                 best = score, new, end
-        if best is None:
-            return None
+        if best is None:  # a dead end: take back some steps
+            stuck += 1
+            if stuck > 8 + 4 * length:
+                return None
+            keep = max(1, len(times) - 1 - stuck % 5)
+            del times[keep:], rates[keep:], places[keep:]
+            t, v, (x, y) = times[-1], rates[-1], places[-1]
+            continue
         v, (t, x, y) = best[1], best[2]
         times.append(t)
         rates.append(v)
+        places.append((x, y))
     return Blend(times, rates)
 
 
