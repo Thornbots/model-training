@@ -853,3 +853,32 @@ name = "old_test_widemix"
 profile = "wide_mix_heldout"
 count = 120
 seed = 5939
+# Every base with its large panel, as the 2027 rules show it.
+[profiles.wide_base]
+bright = true
+wide = 1.0
+led_strength = [30.0, 260.0]
+objects = true
+signs = true
+tiles = true
+structures = true
+[profiles.wide_base_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+wide = 1.0
+led_strength = [30.0, 260.0]
+objects = true
+signs = true
+tiles = true
+structures = true
+[[splits]]
+name = "old8_widebase"
+profile = "wide_base"
+count = 1200
+seed = 5944
+[[splits]]
+name = "old_test_widebase"
+profile = "wide_base_heldout"
+count = 240
+seed = 5945
