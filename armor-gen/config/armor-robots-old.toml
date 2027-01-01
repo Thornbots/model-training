@@ -45,6 +45,19 @@ sequence = 16
 depth = 1.0
 fours = 0.63
 close = 0.35
+[profiles.seq64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+close = 0.35
+[profiles.seq64_dim]
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.mid]
 bright = true
 robots = ["known"]
@@ -162,6 +175,18 @@ name = "old_seq_dim"
 profile = "seq_dim"
 count = 6400
 seed = 6014
+
+[[splits]]
+name = "old_seq64"
+profile = "seq64"
+count = 16640
+seed = 6017
+
+[[splits]]
+name = "old_seq64_dim"
+profile = "seq64_dim"
+count = 4160
+seed = 6018
 
 [[splits]]
 name = "old_mid"
