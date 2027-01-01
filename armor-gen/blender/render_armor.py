@@ -429,7 +429,7 @@ class LedSlot:
         self.mat = material(f'led-window-{i}', (0.01, 0.01, 0.012), roughness=0.1)
         nd, lk = self.mat.node_tree.nodes, self.mat.node_tree.links
         tex = self.tex = nd.new('ShaderNodeTexImage')
-        tex.image, self.spare = self.img, None
+        tex.image, self.spare, self.scene = self.img, None, None
         tex.extension = 'EXTEND'
         bs = nd.get('Principled BSDF')
         lk.new(tex.outputs['Color'], bs.inputs['Emission Color'])
@@ -534,7 +534,11 @@ def update_leds(img_w, img_h):
         o = mw @ Vector((0, 0, 0))
         normal = (mw.to_3x3() @ Vector((0, 0, 1))).normalized()
         if camera_point(o)[2] < 0.05 or normal.dot((cam.location - o).normalized()) < 0.02:
+            if ROBOTS and slot.scene != cur_scene_idx:  # unseen, but its glow on the floor is not: never an earlier scene's
+                slot.scene = cur_scene_idx
+                slot.draw(dots, 1.0, 1.0)
             continue
+        slot.scene = cur_scene_idx
         c = Vector(project(o, img_w, img_h))
         # Pixels per mm along the panel's x and y.
         ax = (Vector(project(mw @ Vector((0.001, 0, 0)), img_w, img_h)) - c).length

@@ -150,10 +150,12 @@ def main():
         for path in sorted((chunk / 'record').glob('*.json')):
             rec = json.loads(path.read_text())
             labels = [list(map(float, x.split())) for x in (chunk / 'labels' / f'{path.stem}.txt').read_text().splitlines()]
-            maps = [cv2.imread(str(chunk / d / f'{path.stem}.png'), cv2.IMREAD_UNCHANGED) for d in ('mask', 'depth') if (chunk / d / f'{path.stem}.png').exists()]
-            mask, depth = maps[0] if maps else None, maps[1] if len(maps) > 1 else None
-            if mask is not None and depth is None:
-                kinds['no depth'] += 1
+            mask, depth = (cv2.imread(str(f), cv2.IMREAD_UNCHANGED) if (f := chunk / d / f'{path.stem}.png').exists() else None for d in ('mask', 'depth'))
+            if (chunk / 'images' / f'{path.stem}.jpg').exists():
+                for what, m, kind in (('mask', mask, np.uint8), ('depth', depth, np.uint16)):
+                    if m is None or m.shape != (rec['height'] // 2, rec['width'] // 2) or m.dtype != kind:
+                        kinds[f'{what} missing or wrong size'] += 1
+                        mask = depth = None
             same = before is not None and 'sequence' in rec and before.get('sequence') == rec['sequence']
             for kind, text in check(rec, labels, before if same else None, mask, depth):
                 kinds[kind] += 1
