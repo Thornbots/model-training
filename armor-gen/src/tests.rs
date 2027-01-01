@@ -413,6 +413,7 @@ fn frame_cad_remap_and_fit() {
     let cad = crate::config::FrameCad {
         obj: String::new(),
         axes: ["z".into(), "y".into(), "x".into()],
+        rotate_deg: 0.0,
         offset_mm: [45.0, -66.0, 7.907],
         fit_bar_spacing_m: 0.1258,
         skip_objects: vec![],
@@ -423,6 +424,30 @@ fn frame_cad_remap_and_fit() {
     assert!((hi[0] as f64 - 0.0705 * sx).abs() < 1e-5 && (lo[0] as f64 + 0.0705 * sx).abs() < 1e-5);
     assert!((hi[2] as f64).abs() < 1e-5, "front surface at z = 0");
     assert_eq!(m.indices.len(), 3);
+}
+
+#[test]
+fn frame_cad_straightens_a_tilted_drawing() {
+    // A 100 mm tall plate drawn leaning 30 degrees, its front 20 mm along its own normal.
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let at = |y: f64| (y * cos + 20.0 * sin, 20.0 * cos - y * sin);
+    let ((x0, y0), (x1, y1)) = (at(-50.0), at(50.0));
+    let obj = format!("v {x0} {y0} -118\nv {x1} {y1} 118\nv {x1} {y1} -118\nf 1 2 3\n");
+    let d = tmp("tilted-obj");
+    std::fs::write(d.join("a.obj"), obj).unwrap();
+    let (cfg, _) = test_config("tilted");
+    let cad = crate::config::FrameCad {
+        obj: String::new(),
+        axes: ["z".into(), "x".into(), "y".into()],
+        rotate_deg: -30.0,
+        offset_mm: [0.0, 0.0, -20.0],
+        fit_bar_spacing_m: cfg.geometry.light_bar_spacing_m,
+        skip_objects: vec![],
+    };
+    let (lo, hi) = mesh::load_frame_cad(&d.join("a.obj"), &cad, &cfg.geometry).unwrap().bounds();
+    for (got, want) in [(lo, [-0.118, -0.05, 0.0]), (hi, [0.118, 0.05, 0.0])] {
+        assert!((0..3).all(|i| (got[i] as f64 - want[i]).abs() < 1e-6), "{got:?} {want:?}");
+    }
 }
 
 fn led_config(test: &str) -> Config {
@@ -504,7 +529,7 @@ fn gate_profile_is_the_same_for_every_face() {
 fn old_config(test: &str) -> Config {
     let root = tmp(&format!("old-{test}"));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
-    for f in ["armor-v5-led.toml", "armor-v6-stickers.toml"] {
+    for f in ["armor-v5-led.toml", "armor-v6-stickers.toml", "armor-v6-stickers-wide.toml"] {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
     }
@@ -605,6 +630,52 @@ fn tiles_and_structures_need_objects_and_signs() {
         (p.objects, p.signs) = (objects, signs);
         assert!(cfg.validate().is_err(), "objects {objects}, signs {signs}");
     }
+}
+
+#[test]
+fn the_large_panel_is_the_small_one_95_mm_wider() {
+    let mut cfg = old_config("wide");
+    let wide = Config::load(&cfg.path(cfg.render.wide_panel.as_ref().unwrap()).unwrap()).unwrap();
+    assert!(wide.render.wide_panel.is_none());
+    for (s, w) in panel_keypoints(&cfg.geometry).iter().zip(panel_keypoints(&wide.geometry)) {
+        assert!((w[0] - s[0] - 0.0475 * s[0].signum()).abs() < 1e-9 && w[1..] == s[1..]);
+    }
+    let (small, large) = (mesh::light_bars(&cfg.geometry), mesh::light_bars(&wide.geometry));
+    for (s, w) in small.iter().zip(&large) {
+        let ((sl, sh), (wl, wh)) = (s.bounds(), w.bounds());
+        assert!(
+            (0..3).all(|i| (sh[i] - sl[i] - wh[i] + wl[i]).abs() < 1e-6),
+            "same bars, further apart"
+        );
+    }
+    assert_eq!(cfg.profiles["wide_mix"].wide, Some(0.85));
+    cfg.render.wide_panel = None;
+    assert!(cfg.validate().is_err());
+}
+
+#[test]
+fn old_panels_show_both_numbers_of_class_2_4() {
+    let two = old_config("four");
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor-v6-stickers-four.toml")).unwrap();
+    std::fs::write(two.base_dir.join("four.toml"), text).unwrap();
+    let four = Config::load(&two.base_dir.join("four.toml")).unwrap();
+    let shown = |c: &Config| {
+        c.classes
+            .iter()
+            .map(|k| c.face_name("sticker", k).unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    for (i, (a, b)) in shown(&two).iter().zip(shown(&four)).enumerate() {
+        assert_eq!(
+            (a.as_str(), b.as_str()),
+            if i == 1 || i == 5 {
+                ("2.png", "4.png")
+            } else {
+                (a.as_str(), a.as_str())
+            }
+        );
+    }
+    assert!(four.splits.iter().all(|s| two.splits.iter().all(|t| t.seed != s.seed)));
 }
 
 #[test]

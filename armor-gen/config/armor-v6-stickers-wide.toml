@@ -1,0 +1,22 @@
+# The large old panel (AM12), for the hero's 1 and the base: the small panel's design, 95 mm wider.
+# Built by armor-v6-stickers.toml (render.wide_panel); nothing is rendered from this file alone.
+base = "armor-v6-stickers.toml"
+remove = ["render.wide_panel", "splits"]
+splits = []
+
+[geometry]
+light_bar_spacing_m = 0.226
+light_bar_outline_m = [[0.1099, -0.0234], [0.1144, -0.0279], [0.1161, -0.0257], [0.1161, 0.0257], [0.1144, 0.0279], [0.1099, 0.0234]]
+plate_width_m = 0.230
+face_width_m = 0.2014          # the sticker files' own aspect, 1.831
+
+[geometry.frame_cad]
+obj = "${ARMOR_ASSETS}/CAD/AM12.obj"
+axes = ["z", "x", "y"]
+rotate_deg = -30.0116          # drawn as mounted, leaning back
+offset_mm = [45.0, 177.9, -122.5]
+fit_bar_spacing_m = 0.226
+skip_objects = ["Solid009", "Solid010"]
+
+[face_sets.sticker.images]
+base = "Base_large.png"

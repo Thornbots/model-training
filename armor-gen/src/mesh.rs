@@ -192,6 +192,7 @@ pub fn load_frame_cad(path: &Path, cad: &FrameCad, g: &Geometry) -> Result<Mesh>
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let axes = [axis_index(&cad.axes[0])?, axis_index(&cad.axes[1])?, axis_index(&cad.axes[2])?];
     let sx = g.light_bar_spacing_m / cad.fit_bar_spacing_m;
+    let (sin, cos) = cad.rotate_deg.to_radians().sin_cos();
     let mut m = Mesh::default();
     let mut skip = false;
     for line in text.lines() {
@@ -206,8 +207,8 @@ pub fn load_frame_cad(path: &Path, cad: &FrameCad, g: &Geometry) -> Result<Mesh>
                 }
                 let p = [
                     (v[axes[0]] + cad.offset_mm[0]) / 1000.0 * sx,
-                    (v[axes[1]] + cad.offset_mm[1]) / 1000.0,
-                    (v[axes[2]] + cad.offset_mm[2]) / 1000.0,
+                    (v[axes[1]] * cos + v[axes[2]] * sin + cad.offset_mm[1]) / 1000.0,
+                    (v[axes[2]] * cos - v[axes[1]] * sin + cad.offset_mm[2]) / 1000.0,
                 ];
                 m.positions.push(f(p));
             }

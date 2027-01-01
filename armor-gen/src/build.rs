@@ -246,7 +246,28 @@ pub fn run(cfg: &Config, out: &Path) -> Result<PathBuf> {
     if let Some(sticker) = &g.sticker_panel {
         manifest["sticker"] = json!(sticker);
     }
+    if let Some(name) = &cfg.render.wide_panel {
+        manifest["wide"] = wide_panel(&Config::load(&cfg.path(name)?)?, &out.join("wide"))?;
+    }
     let path = out.join("manifest.json");
     std::fs::write(&path, serde_json::to_string_pretty(&manifest)? + "\n")?;
     Ok(path)
+}
+
+/// Build the large panel into `out` and describe its 1 and base for the small panel's manifest.
+fn wide_panel(cfg: &Config, out: &Path) -> Result<Value> {
+    if cfg.render.wide_panel.is_some() {
+        anyhow::bail!("the large panel's config can't name another one");
+    }
+    let built: Value = serde_json::from_str(&std::fs::read_to_string(run(cfg, out)?)?)?;
+    let set = cfg.render.face_mix.keys().next().context("the large panel has no face set")?;
+    let meshes: BTreeMap<String, String> = cfg
+        .classes
+        .iter()
+        .zip(built["classes"].as_array().context("no classes")?)
+        .filter(|(c, _)| c.robot == "hero" || c.robot == "base")
+        .map(|(c, b)| Ok((c.id.to_string(), format!("wide/{}", b["meshes"][set].as_str().context("no mesh")?))))
+        .collect::<Result<_>>()?;
+    let kp = &built["keypoints"];
+    Ok(json!({"meshes": meshes, "keypoints": {"keypoints_panel_m": kp["keypoints_panel_m"], "label_box_panel_m": kp["label_box_panel_m"]}}))
 }

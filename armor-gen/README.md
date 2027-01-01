@@ -20,6 +20,7 @@ ported from v8 (`blender/render_armor.py`).
 | `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
 | `config/armor-v5-led.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
 | `config/armor-v6-stickers.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor-v5-led.toml`: see [Old panels](#old-panels-beside-led-ones) |
+| `config/armor-v6-stickers-four.toml`, `-wide.toml` | The sticker 4 and the large old panel: see [Old panels](#old-panels-beside-led-ones) |
 | `scripts/build_v6_set.py`, `score_v6.py`, `config/armor-v6-limits.json` | One model for both panel kinds: training sets, scores, targets. See [armor-v6](../docs/armor-v6.md) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
 | `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
@@ -97,6 +98,12 @@ since the robot's PnP takes one.
   such a set with `check --bar-corners`. If the real bars measure differently,
   give both the size in metres: `--bar-size 0.1340 0.0596` and
   `check DIR --bar-corners 0.1340 0.0596`.
+- `config/armor-v6-stickers-four.toml` shows a 4 where the config above shows a 2. Use both: a model trained
+  on 2s only took a 4 for a base or outpost.
+- `config/armor-v6-stickers-wide.toml` is the large old panel (the hero's 1 and the base), 95 mm wider. Building
+  `armor-v6-stickers.toml` builds it too, and a profile's `wide` is the share of 1s and bases drawn on it. Labels keep
+  the class and put the corners at the ends of its own light bars, 0.226 m apart, so code that assumes 0.131 m
+  gets the distance wrong. `truth/` records each panel's `spacing`.
 - A profile with `reach` aims every view at one lit panel, at a turn and distance drawn from its rows:
   `[share, turn from, turn to (degrees), distance from, distance to (m)]`. It retries up to 150 times until that panel
   is labelled. `truth/` records the drawn values under `reach`, with `ok` false if no try worked.

@@ -114,7 +114,10 @@ pub struct FrameCad {
     pub obj: String,
     /// Source axis for panel x, y, z, e.g. ["z", "y", "x"].
     pub axes: [String; 3],
-    /// Added to the selected source axes before the mm -> m conversion.
+    /// Turns panel y and z about x after the axes are picked, for a CAD drawn tilted.
+    #[serde(default)]
+    pub rotate_deg: f64,
+    /// Added after that, before the mm -> m conversion.
     pub offset_mm: [f64; 3],
     /// Bar spacing the CAD was drawn for; x is scaled to `light_bar_spacing_m`.
     pub fit_bar_spacing_m: f64,
@@ -189,6 +192,9 @@ pub struct RenderSettings {
     pub threads_per_worker: u32,
     /// Fraction of panels per face set, e.g. { sticker = 1.0 }.
     pub face_mix: BTreeMap<String, f64>,
+    /// Config of the large panel that profiles with `wide` mix in; only its meshes and keypoints are used.
+    #[serde(default)]
+    pub wide_panel: Option<String>,
     /// Sensor-noise arguments for every split.
     #[serde(default)]
     pub noise_args: Vec<String>,
@@ -262,6 +268,9 @@ pub struct Profile {
     /// symbol tells the class. With `structures`, towers then carry numbers too, and plates stand loose or hand-held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbols: Option<f64>,
+    /// Share of the 1s and bases drawn on the large old panel (`render.wide_panel`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wide: Option<f64>,
     /// Label panels turned up to this many degrees instead of 87.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_turn: Option<f64>,
@@ -479,6 +488,11 @@ impl Config {
                     "profile {}: symbols is a share from 0 to 1 and needs base and outpost classes",
                     s.profile
                 );
+            }
+            if p.wide
+                .is_some_and(|v| !(0.0..=1.0).contains(&v) || self.render.wide_panel.is_none())
+            {
+                bail!("profile {}: wide is a share from 0 to 1 and needs render.wide_panel", s.profile);
             }
             if (p.tiles || p.marks || p.structures) && !(p.objects && p.signs) {
                 bail!("profile {}: tiles, marks and structures need objects and signs", s.profile);

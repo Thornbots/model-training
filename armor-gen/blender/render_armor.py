@@ -81,7 +81,7 @@ LED_STRENGTH = PROFILE.get('led_strength')
 LED = M.get('led')
 STICKER = M.get('sticker')  # pre-2027 panel: printed number between two light bars
 TRACKED = bool(LED or STICKER)  # record every panel, so none is left out silently
-SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of the part that identifies a panel
+SMALL_SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of the part that identifies a panel
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
@@ -100,14 +100,24 @@ ROLL_J = 0.18 * PITCH_J / 0.28
 
 KP = M['keypoints']
 KP_LOCAL = [Vector(k) for k in KP['keypoints_panel_m']]
+WIDE = M.get('wide') if PROFILE.get('wide') else None  # large old panels (render.wide_panel): this share of the 1s and bases
+if WIDE:
+    WIDE_KP, WIDE_BOX = ([Vector(k) for k in WIDE['keypoints'][n]] for n in ('keypoints_panel_m', 'label_box_panel_m'))
+    WIDE_X = WIDE_KP[1].x - KP_LOCAL[1].x  # how much further out its bars sit
 
 
 def bar_ends(panel):
     """Corners in the panel's own frame; old panels differ in how deep their bars sit."""
-    return [k + Vector((0, 0, panel.get('bar_dz', 0.0))) for k in KP_LOCAL]
+    return [k + Vector((0, 0, panel.get('bar_dz', 0.0))) for k in (WIDE_KP if panel.get('wide') else KP_LOCAL)]
 
 
 BOX_LOCAL = [Vector(k) for k in KP['label_box_panel_m']]
+
+
+def box_ends(panel):
+    return WIDE_BOX if panel.get('wide') else BOX_LOCAL
+
+
 GEOM = KP['geometry']
 SPACING = GEOM['light_bar_spacing_m']
 LENGTH = GEOM['light_bar_length_m']
@@ -308,70 +318,69 @@ GLTF_TO_PANEL = Matrix.Rotation(-math.pi / 2, 4, 'X')
 PANEL_PARTS = ('frame', 'face') if LED else ('frame', 'face', 'light_bar_left', 'light_bar_right')
 panel_templates = {}
 face_mats = []
-for c in M['classes']:
-    for face_set, rel in c['meshes'].items():
-        if face_set not in M['face_mix']:
-            continue
-        before = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=str(MANIFEST_DIR / rel))
-        parts = {}
-        for obj in set(bpy.data.objects) - before:
-            if obj.type == 'MESH':
-                name = obj.name.split('.')[0]
-                obj.data.transform(GLTF_TO_PANEL @ obj.matrix_world)
-                obj.data.use_fake_user = True
-                obj.data.name = f'{c["name"]}-{face_set}-{name}'
-                parts[name] = obj.data
-        for obj in set(bpy.data.objects) - before:
-            bpy.data.objects.remove(obj, do_unlink=True)
-        assert set(parts) == set(PANEL_PARTS), (rel, sorted(parts))
-        # Every class shares one frame mesh (same glTF buffer): instance it so Cycles builds one BVH.
-        if panel_templates:
-            shared = next(iter(panel_templates.values()))['frame']
-            assert len(shared.vertices) == len(parts['frame'].vertices)
-            bpy.data.meshes.remove(parts['frame'])
-            parts['frame'] = shared
-        if LED:
-            panel_templates[c['id'], face_set] = parts
-            continue
-        # Check the axis convention against the manifest keypoints; tapered bars end up to 0.5 mm past them.
-        bar = parts['light_bar_right']
-        xs = [v.co.x for v in bar.vertices]
-        ys = [v.co.y for v in bar.vertices]
-        zs = [v.co.z for v in bar.vertices]
-        assert abs((min(xs) + max(xs)) / 2 - KP_LOCAL[1].x) < 1e-5, 'bar x does not match TR keypoint'
-        assert -1e-5 < max(ys) - KP_LOCAL[1].y < 5e-4 and abs(max(zs) - KP_LOCAL[1].z) < 1e-5, 'bar end/front mismatch'
-        fm = parts['face'].materials[0]
-        nd, lk = fm.node_tree.nodes, fm.node_tree.links
-        bs = next(n for n in nd if n.type == 'BSDF_PRINCIPLED')
-        tex = next(n for n in nd if n.type == 'TEX_IMAGE')
-        gain = nd.new('ShaderNodeMixRGB')
-        gain.label = 'sticker_gain'
-        gain.blend_type = 'MULTIPLY'
-        gain.inputs[0].default_value = 1.0
-        gain.inputs[2].default_value = (0.8, 0.8, 0.8, 1.0)
-        for link in list(bs.inputs['Base Color'].links):
-            lk.remove(link)
-        lk.new(tex.outputs['Color'], gain.inputs[1])
-        lk.new(gain.outputs[0], bs.inputs['Base Color'])
-        if STICKER:
-            lift = nd.new('ShaderNodeMixRGB')
-            lift.label, lift.blend_type = 'sticker_lift', 'ADD'
-            lift.inputs[0].default_value, lift.inputs[2].default_value = 1.0, (0.0, 0.0, 0.0, 1.0)
-            lk.new(gain.outputs[0], lift.inputs[1])
-            lk.new(lift.outputs[0], bs.inputs['Base Color'])
-            # A large-armour sticker is wider than the quad: show its middle instead of squeezing the number.
-            face = parts['face']
-            size = [max(v.co[i] for v in face.vertices) - min(v.co[i] for v in face.vertices) for i in (0, 1)]
-            share = size[0] / size[1] / (tex.image.size[0] / tex.image.size[1])
-            if share < 0.97:
-                for uv in face.uv_layers.active.data:
-                    uv.uv.x = 0.5 + (uv.uv.x - 0.5) * share
-        bs.inputs['Roughness'].default_value = 0.45
-        fm['face_style'] = M['face_sets'][face_set]['style']
-        fm['face_set'] = face_set
-        face_mats.append(fm)
+wanted = [(c, face_set, rel, False) for c in M['classes'] for face_set, rel in c['meshes'].items() if face_set in M['face_mix']]
+wanted += [(c, 'wide', WIDE['meshes'][str(c['id'])], True) for c in M['classes'] if WIDE and str(c['id']) in WIDE['meshes']]
+for c, face_set, rel, wide in wanted:
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(MANIFEST_DIR / rel))
+    parts = {}
+    for obj in set(bpy.data.objects) - before:
+        if obj.type == 'MESH':
+            name = obj.name.split('.')[0]
+            obj.data.transform(GLTF_TO_PANEL @ obj.matrix_world)
+            obj.data.use_fake_user = True
+            obj.data.name = f'{c["name"]}-{face_set}-{name}'
+            parts[name] = obj.data
+    for obj in set(bpy.data.objects) - before:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    assert set(parts) == set(PANEL_PARTS), (rel, sorted(parts))
+    # Every class shares one frame mesh (same glTF buffer): instance it so Cycles builds one BVH.
+    shared = next((p['frame'] for (_, kind), p in panel_templates.items() if (kind == 'wide') == wide), None)
+    if shared:
+        assert len(shared.vertices) == len(parts['frame'].vertices)
+        bpy.data.meshes.remove(parts['frame'])
+        parts['frame'] = shared
+    if LED:
         panel_templates[c['id'], face_set] = parts
+        continue
+    # Check the axis convention against the manifest keypoints; tapered bars end up to 0.5 mm past them.
+    bar, end = parts['light_bar_right'], (WIDE_KP if wide else KP_LOCAL)[1]
+    xs = [v.co.x for v in bar.vertices]
+    ys = [v.co.y for v in bar.vertices]
+    zs = [v.co.z for v in bar.vertices]
+    assert abs((min(xs) + max(xs)) / 2 - end.x) < 1e-5, 'bar x does not match TR keypoint'
+    assert -1e-5 < max(ys) - end.y < 5e-4 and abs(max(zs) - end.z) < 1e-5, 'bar end/front mismatch'
+    fm = parts['face'].materials[0]
+    nd, lk = fm.node_tree.nodes, fm.node_tree.links
+    bs = next(n for n in nd if n.type == 'BSDF_PRINCIPLED')
+    tex = next(n for n in nd if n.type == 'TEX_IMAGE')
+    gain = nd.new('ShaderNodeMixRGB')
+    gain.label = 'sticker_gain'
+    gain.blend_type = 'MULTIPLY'
+    gain.inputs[0].default_value = 1.0
+    gain.inputs[2].default_value = (0.8, 0.8, 0.8, 1.0)
+    for link in list(bs.inputs['Base Color'].links):
+        lk.remove(link)
+    lk.new(tex.outputs['Color'], gain.inputs[1])
+    lk.new(gain.outputs[0], bs.inputs['Base Color'])
+    if STICKER:
+        lift = nd.new('ShaderNodeMixRGB')
+        lift.label, lift.blend_type = 'sticker_lift', 'ADD'
+        lift.inputs[0].default_value, lift.inputs[2].default_value = 1.0, (0.0, 0.0, 0.0, 1.0)
+        lk.new(gain.outputs[0], lift.inputs[1])
+        lk.new(lift.outputs[0], bs.inputs['Base Color'])
+        # A large-armour sticker is wider than the quad: show its middle instead of squeezing the number.
+        face = parts['face']
+        size = [max(v.co[i] for v in face.vertices) - min(v.co[i] for v in face.vertices) for i in (0, 1)]
+        share = size[0] / size[1] / (tex.image.size[0] / tex.image.size[1])
+        if share < 0.97:
+            for uv in face.uv_layers.active.data:
+                uv.uv.x = 0.5 + (uv.uv.x - 0.5) * share
+    bs.inputs['Roughness'].default_value = 0.45
+    fm['face_style'] = M['face_sets']['sticker' if wide else face_set]['style']
+    fm['face_set'] = face_set
+    face_mats.append(fm)
+    panel_templates[c['id'], face_set] = parts
 
 
 # --- 2027 LED panels -------------------------------------------------------
@@ -728,6 +737,10 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
         if draw.random() < SYMBOLS:
             identity = draw.choice((4, 5))
             cls = STRUCTURE_CLASS[color, ('base', 'outpost')[identity - 4]]
+    if WIDE and (cls, 'wide') in panel_templates:
+        # One draw per robot and class, so a hero's panels match.
+        if random.Random(f'{a.seed}-{cur_scene_idx}-{parent.location.x:.4f}-{parent.location.y:.4f}-{cls}-wide').random() < PROFILE['wide']:
+            face_set = 'wide'
     mount = empty('armor mount', parent, mount_loc, mount_rot)
     if tuple(parent.scale) != (1.0, 1.0, 1.0):
         # Stretched robot bodies move the mounts but must not stretch the panels.
@@ -735,7 +748,7 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
         mount.location = Vector(mount_loc) * parent.scale
     panel = empty('panel', mount)
     panel.rotation_euler = panel_rotation
-    panel['cls'], panel['identity'] = cls, identity
+    panel['cls'], panel['identity'], panel['wide'] = cls, identity, face_set == 'wide'
     parts = panel_templates[cls, face_set]
     part('armor frame', parts['frame'], panel, mat=fmat)
     if LED:
@@ -1004,7 +1017,7 @@ def evaluate_pending(pending, img_w, img_h):
             if partial_clip:
                 clipped_actors.append(actor_root)
             continue
-        corners = [project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL]
+        corners = [project(panel.matrix_world @ k, img_w, img_h) for k in box_ends(panel)]
         xs, ys = zip(*corners)
         raw_area = max(1.0, (max(xs) - min(xs)) * (max(ys) - min(ys)))
         x0, x1 = max(0.0, min(xs)), min(float(img_w), max(xs))
@@ -1050,6 +1063,7 @@ IGNORE_MIN_PX2 = 4.0  # a left-out panel showing at least this many pixels is ig
 def window_view(panel, depsgraph, img_w, img_h):
     """(share of the lit window the camera sees, pixels it covers, box around the seen part)."""
     nx, ny, seen = 15, 13, []
+    SEEN_X = SMALL_SEEN_X + (WIDE_X if panel.get('wide') else 0.0)
     for i in range(nx):
         for j in range(ny):
             p = panel.matrix_world @ Vector((SEEN_X * (2 * i / (nx - 1) - 1), SEEN_Y * (2 * j / (ny - 1) - 1), 0.001))
@@ -1098,10 +1112,10 @@ def add_left_out(pending, labels, truth, img_w, img_h):
         assert entry, f'lit panel {panel.name} is not in the scene list'
         _, _, color, _, face_set, _, _ = entry
         cls, identity = panel_class(panel)
-        ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in BOX_LOCAL + bar_ends(panel))
+        ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in box_ends(panel) + bar_ends(panel))
         box = seen
         if ahead:
-            xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL))
+            xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in box_ends(panel)))
             box = [max(0.0, min(xs)), max(0.0, min(ys)), min(float(img_w), max(xs)), min(float(img_h), max(ys))]
         if ahead and facing >= LABEL_MIN_COS and share >= LABEL_SHARE and min(box[2] - box[0], box[3] - box[1]) >= LABEL_MIN_PX:
             uv, visibility = [], []
@@ -1153,7 +1167,7 @@ def unlabelled_panels(img_w, img_h):
             continue
         if normal.dot((cam.location - o).normalized()) <= 0.05:
             continue
-        xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in BOX_LOCAL))
+        xs, ys = zip(*(project(panel.matrix_world @ k, img_w, img_h) for k in box_ends(panel)))
         if max(xs) > 0 and max(ys) > 0 and min(xs) < img_w and min(ys) < img_h:
             out.append(dict(kind=panel['led_kind'], distance=(o - cam.location).length, box=[min(xs), min(ys), max(xs), max(ys)]))
     return out
@@ -1340,7 +1354,7 @@ def depsgraph_now():
 
 
 def panel_width_px(panel, img_w, img_h):
-    xs = [project(panel.matrix_world @ k, img_w, img_h)[0] for k in BOX_LOCAL]
+    xs = [project(panel.matrix_world @ k, img_w, img_h)[0] for k in box_ends(panel)]
     return max(xs) - min(xs)
 
 
