@@ -116,7 +116,7 @@ robots = ["known"]
 sequence = 120
 depth = 1.0
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
-camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+camera = { standing = 0.45, driving = 0.2, brisk = 0.33 }
 [profiles.clip_new]
 hdri = "heldout"
 heldout = true
@@ -125,7 +125,7 @@ robots = ["new"]
 sequence = 120
 depth = 1.0
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
-camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+camera = { standing = 0.45, driving = 0.2, brisk = 0.33 }
 [profiles.film_known]
 hdri = "heldout"
 heldout = true
