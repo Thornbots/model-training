@@ -24,7 +24,7 @@ fn test_config(name: &str) -> (Config, PathBuf) {
     for f in ["1.png", "2.png", "3.png", "Sentry.png"] {
         std::fs::write(assets.join("image").join(f), b"\x89PNG\r\n\x1a\n").unwrap();
     }
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor.toml");
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor-v4-stickers.toml");
     let text = std::fs::read_to_string(shipped)
         .unwrap()
         .replace("${ARMOR_ASSETS}", assets.to_str().unwrap())
@@ -46,7 +46,7 @@ fn test_config(name: &str) -> (Config, PathBuf) {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let path = root.join("armor.toml");
+    let path = root.join("armor-v4-stickers.toml");
     std::fs::write(&path, text).unwrap();
     (Config::load(&path).unwrap(), root)
 }
@@ -234,7 +234,7 @@ fn build_writes_gltf_keypoints_and_manifest() {
 #[test]
 fn config_rejects_bad_contracts() {
     let (cfg, root) = test_config("bad");
-    let text = std::fs::read_to_string(root.join("armor.toml")).unwrap();
+    let text = std::fs::read_to_string(root.join("armor-v4-stickers.toml")).unwrap();
     let bad = text.replacen("id = 7", "id = 9", 1);
     std::fs::write(root.join("bad.toml"), bad).unwrap();
     assert!(Config::load(&root.join("bad.toml")).is_err());
@@ -427,10 +427,10 @@ fn frame_cad_remap_and_fit() {
 
 fn led_config(test: &str) -> Config {
     let root = tmp(&format!("led-{test}"));
-    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor_v5.toml")).unwrap();
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("config/armor-v5-led.toml")).unwrap();
     let text = regex_free_env(&text);
-    std::fs::write(root.join("armor_v5.toml"), text).unwrap();
-    Config::load(&root.join("armor_v5.toml")).unwrap()
+    std::fs::write(root.join("armor-v5-led.toml"), text).unwrap();
+    Config::load(&root.join("armor-v5-led.toml")).unwrap()
 }
 
 fn regex_free_env(text: &str) -> String {
@@ -502,11 +502,11 @@ fn gate_profile_is_the_same_for_every_face() {
 fn old_panel_config_builds_on_the_led_one() {
     let root = tmp("old");
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
-    for f in ["armor_v5.toml", "armor_old.toml"] {
+    for f in ["armor-v5-led.toml", "armor-v6-stickers.toml"] {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
     }
-    let (led, old) = (led_config("old"), Config::load(&root.join("armor_old.toml")).unwrap());
+    let (led, old) = (led_config("old"), Config::load(&root.join("armor-v6-stickers.toml")).unwrap());
     let g = &old.geometry;
     assert!(g.led_panel.is_none() && g.sticker_panel.is_some());
     // The robot takes one panel size, so old bars and relabelled LED panels must agree.

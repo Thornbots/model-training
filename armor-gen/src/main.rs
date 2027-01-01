@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 #[command(version, about)]
 struct Cli {
     /// Configuration TOML.
-    #[arg(long, default_value = "config/armor.toml")]
+    #[arg(long, default_value = "config/armor-v4-stickers.toml")]
     config: PathBuf,
     /// Output root (default: render.out_dir from the config).
     #[arg(long)]

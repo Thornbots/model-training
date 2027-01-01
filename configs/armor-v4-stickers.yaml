@@ -1,0 +1,45 @@
+# v4: old sticker panels (1, 2, 3, sentry) with two light bars.
+# A record of the run; nothing loads this file. To repeat it: armor-gen/run_26_mid_season_model_v4.sh
+# Scores: docs/26-mid-season-model-v4.md
+name: 26-mid-season-model-v4
+pictures: armor-gen/config/armor-v4-stickers.toml
+base: yolo26s-pose
+start_from: 26-mid-season-model-v3
+classes: [blue_1, blue_2, blue_3, blue_sentry, red_1, red_2, red_3, red_sentry]
+corners_m: [0.135, 0.055]       # width, height between the four labelled corners
+train_images: 12000
+
+schedule:
+  epochs: 40
+  patience: 10
+  batch: 16
+  imgsz: 960
+  train_shape: [960, 960]       # width, height
+  optimizer: AdamW
+  lr0: 0.0008
+  lrf: 0.01
+  cos_lr: true
+  warmup_epochs: 1.0
+  seed: 0
+
+loss: {box: 7.5, cls: 0.5, pose: 12.0, kobj: 1.0}
+
+augmentation:
+  mosaic: 0.75
+  close_mosaic: 8
+  scale: 0.6
+  translate: 0.16
+  degrees: 5.0
+  shear: 2.0
+  perspective: 0.0004
+  erasing: 0.08
+  fliplr: 0.0
+  hsv: [0.025, 0.55, 0.45]
+  camera:                       # the rest are the defaults in synthetic-v8/aug_v9.py
+    p_vstretch: 0.15
+    vstretch_range: [0.70, 0.90]
+    p_panel_degrade: 0.45
+    allow_dark_invert: true
+
+export: {input: [1, 3, 960, 960], output: [1, 300, 18]}
+confidence: 0.25

@@ -18,7 +18,7 @@ From RoboMaster's 2027 building specification V1.1.0, through the unofficial
 
 ## Rendering
 
-Config: [`armor_v5.toml`](../armor-gen/config/armor_v5.toml); steps: [`run_armor_v5.sh`](../armor-gen/run_armor_v5.sh).
+Config: [`armor-v5-led.toml`](../armor-gen/config/armor-v5-led.toml); steps: [`run_armor_v5.sh`](../armor-gen/run_armor_v5.sh).
 
 - **Dots:** the window's emission is a texture redrawn for each view, already blurred to that view's pixel size. Dots
   show up close and merge into strokes far away without needing more samples.

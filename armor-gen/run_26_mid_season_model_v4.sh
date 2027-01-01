@@ -21,7 +21,7 @@ PY="$ARMOR_PYTHON"
 
 stage_render() {
   (cd "$HERE" && cargo build --release -q)
-  "$HERE/target/release/armor-gen" --config "$HERE/config/armor.toml" render
+  "$HERE/target/release/armor-gen" --config "$HERE/config/armor-v4-stickers.toml" render
 }
 
 stage_splits() {
