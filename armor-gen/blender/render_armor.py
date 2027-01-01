@@ -84,6 +84,7 @@ SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of t
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
+REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
@@ -1551,6 +1552,49 @@ def match_view(rng, pending, img_w, img_h, room):
     return labels, truth, hfov, note
 
 
+# --- Reach profile ----------------------------------------------------------
+def reach_view(rng, pending, img_w, img_h, room, roll, blur):
+    """Place the camera at a drawn turn and distance from one lit panel; retry until the usual rules label it."""
+    cam.animation_data_clear()
+    pick = rng.random() * sum(r[0] for r in REACH)
+    for share, t0, t1, d0, d1 in REACH:
+        pick -= share
+        if pick < 0:
+            break
+    lit, ok = [q[6] for q in pending if q[5]], False
+    for attempt in range(150):
+        target = rng.choice(lit)
+        depsgraph_now()
+        pos = target.matrix_world @ Vector((0, 0, bar_ends(target)[0].z))
+        normal = (target.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
+        side = normal.orthogonal().normalized()
+        turn, dist = math.radians(rng.uniform(t0, t1)), rng.uniform(d0, d1)
+        for _ in range(60):
+            out = normal * math.cos(turn) + Matrix.Rotation(rng.uniform(-math.pi, math.pi), 3, normal) @ side * math.sin(turn)
+            loc = pos + out * dist
+            if 0.14 <= loc.z <= (0.75 if rng.random() < 0.8 else 1.5) and max(abs(loc.x), abs(loc.y)) < 12 and not (room and (abs(loc.x) > room[0] - 0.4 or loc.y > room[1] - 0.4 or loc.y < -9.0)):
+                break
+        else:
+            continue
+        flat = Vector((-out.y, out.x, 0)).normalized()
+        aim = pos + flat * rng.uniform(-0.3, 0.3) * dist + Vector((0, 0, rng.uniform(-0.12, 0.12) * dist))
+        cam.animation_data_clear()
+        set_camera(loc, aim_camera(loc, aim, roll).to_euler('XYZ'), blur)
+        if close_from_above(loc) or any((q[6].matrix_world.translation - loc).length < 0.45 for q in pending) or covered_share(target, depsgraph_now()) > 0.4:
+            continue
+        labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
+        ok = not clipped and labelled_at(pos, truth)
+        if ok:
+            break
+    if not ok:
+        labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
+    return labels, truth, dict(ok=ok, turn_degrees=round(math.degrees(turn), 2), distance=round(dist, 3), attempts=attempt + 1, position=camera_point(pos))
+
+
+def labelled_at(pos, truth):
+    return any(math.dist(q['position'], camera_point(pos)) < 0.002 for q in truth)
+
+
 # --- Objects profile --------------------------------------------------------
 # Plain coloured venue objects (bins, buckets, crates, cloths, labelled equipment cases) on floors,
 # shelves, tables and stacks. No numbers, no glowing outlines, never labelled. Own random streams.
@@ -2046,7 +2090,7 @@ for index in range(a.start_index, end_index):
             scene_type = 3 if scene_roll < 0.55 else (2 if scene_roll < 0.80 else 0)
         else:
             scene_type = 3 if scene_roll < 0.50 else (2 if scene_roll < 0.76 else (0 if scene_roll < 0.91 else 1))
-        if MATCH:  # open floor or a large room: long views need the space
+        if MATCH or REACH:  # open floor or a large room: long views need the space
             scene_type = 3 if scene_roll < 0.65 else 2
         if OBJECTS:
             scene_type = 3 if scene_roll < 0.45 else 2
@@ -2107,7 +2151,7 @@ for index in range(a.start_index, end_index):
             cube('room-floor', (0, 0, -0.04), (22, 22, 0.08), fmat)
             room_back_y = rng.uniform(4.5, 9.5)
             room_half_x = rng.uniform(3.2, 7.5)
-            if MATCH or OBJECTS:
+            if MATCH or OBJECTS or REACH:
                 room_back_y, room_half_x = room_back_y + 1.5, room_half_x * 0.4 + 6.0
             cube('room-back-wall', (0, room_back_y, 2.2), (22, 0.2, 4.5), wmat)
             cube('room-left-wall', (-room_half_x, 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
@@ -2174,7 +2218,7 @@ for index in range(a.start_index, end_index):
             light.data.color = col
             light.data.size = sz
 
-        is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % (24 if MATCH else 12) == 0)
+        is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % (24 if MATCH else 12) == 0 and not REACH)
         if OBJECTS:
             is_empty = True  # object_scene places everything, lit robots included
 
@@ -2649,6 +2693,15 @@ for index in range(a.start_index, end_index):
         labels, truth, hfov_deg, match_note = match_view(random.Random(f'{a.seed}-{index}-match-view'), pending, img_w, img_h,
                                                          (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
 
+    reach_note = None
+    if REACH:
+        for actor in temp_hidden:
+            set_subtree_hide(actor, False)
+        temp_hidden = []
+        labels, truth, reach_note = reach_view(random.Random(f'{a.seed}-{index}-reach'), pending, img_w, img_h,
+                                               (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None,
+                                               cur_roll, (d_pitch, d_yaw) if use_mb else None)
+
     object_note = None
     if OBJECTS:
         labels, truth, hfov_deg, object_note = object_view(random.Random(f'{a.seed}-{index}-object-view'), pending, img_w, img_h,
@@ -2672,6 +2725,8 @@ for index in range(a.start_index, end_index):
         sidecar['match_hard'] = match_note
     if object_note:
         sidecar['objects'] = object_note
+    if reach_note:
+        sidecar['reach'] = reach_note
     (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
     if not cli.truth_only:

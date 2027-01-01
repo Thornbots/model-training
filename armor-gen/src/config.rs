@@ -230,6 +230,10 @@ pub struct Profile {
     /// Camera distances of the views after the first, same form as `distance_bands`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orbit_bands: Option<Vec<[f64; 3]>>,
+    /// [[share, turn_from_deg, turn_to_deg, min_m, max_m], ...]: aim every view at one lit panel, turned and
+    /// distant as drawn from one row. Shares add up to 1; they are not cumulative like `distance_bands`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Vec<[f64; 5]>>,
     /// Extra share of scenes whose main target is a bare panel on a stand, turned by `rig_yaw_jitter_rad`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rig_share: Option<f64>,
@@ -448,6 +452,26 @@ impl Config {
                 }
                 if (last - 1.0).abs() > 1e-9 {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
+                }
+            }
+            if let Some(rows) = &p.reach {
+                if p.off_panels || p.objects {
+                    bail!(
+                        "profile {}: reach needs a lit panel in every scene, so no off_panels or objects",
+                        s.profile
+                    );
+                }
+                for &[share, t0, t1, d0, d1] in rows {
+                    if !(share > 0.0 && 0.0 <= t0 && t0 < t1 && t1 < 90.0 && 0.0 < d0 && d0 < d1) {
+                        bail!(
+                            "profile {}: reach rows need share > 0, turns rising within 0 to 90 degrees and min < max distance",
+                            s.profile
+                        );
+                    }
+                }
+                let sum: f64 = rows.iter().map(|r| r[0]).sum();
+                if (sum - 1.0).abs() > 1e-6 {
+                    bail!("profile {}: reach shares must sum to 1, got {sum}", s.profile);
                 }
             }
         }

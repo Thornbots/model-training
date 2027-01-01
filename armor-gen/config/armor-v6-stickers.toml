@@ -297,3 +297,176 @@ name = "old2_signs"
 profile = "x_signs"
 count = 1500
 seed = 5420
+
+# Third round, 9,900 images: the second round's kinds with more camera blur, and two reach kinds with panels at the
+# edge of what the model reads. Each image depends on the split's seed and its own number. The originals start at
+# 020040, not 0, in chunks of 60, so an exact rebuild needs scripts/render_chunk.py --start 20040 --end 20100 and so
+# on, up to 20040 + count. `render` starts at 0 and gives other images of the same kind.
+
+[profiles.x3_read]
+bright = true
+distance_bands = [[0.15, 1.2, 2.5], [1.0, 2.5, 6.0]]
+orbit_bands = [[0.15, 1.1, 2.5], [1.0, 2.5, 6.0]]
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_match_hard]
+bright = true
+match_hard = true
+led_strength = [30.0, 260.0]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_steep]
+bright = true
+hard = true
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_far]
+hard = true
+distance_bands = [[0.15, 1.2, 3.0], [1.0, 3.0, 8.0]]
+orbit_bands = [[0.20, 1.1, 3.0], [1.0, 3.0, 8.0]]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_std]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_bright]
+bright = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_hard]
+hard = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_bright_hard]
+bright = true
+hard = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_threes]
+bright = true
+distance_bands = [[0.15, 1.2, 2.5], [1.0, 2.5, 6.0]]
+orbit_bands = [[0.15, 1.1, 2.5], [1.0, 2.5, 6.0]]
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+favour_classes = [2, 6]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_signs]
+bright = true
+objects = true
+signs = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x3_reach_steep]        # turned 75 to 87 degrees, 1 to 4 m away
+bright = true
+hard = true
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+distance_bands = [[1.0, 2.5, 5.0]]   # where the scene is built; reach then moves the camera
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+reach = [[0.15, 75.0, 80.0, 1.0, 4.0], [0.45, 80.0, 85.0, 1.0, 4.0], [0.40, 85.0, 87.0, 1.0, 4.0]]
+[profiles.x3_reach_far]          # turned up to 60 degrees, 6 to 8 m away
+hard = true
+distance_bands = [[1.0, 2.5, 5.0]]   # where the scene is built; reach then moves the camera
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+reach = [[0.5, 0.0, 60.0, 6.0, 7.0], [0.5, 0.0, 60.0, 7.0, 8.0]]
+
+[[splits]]
+name = "old3_read"
+profile = "x3_read"
+count = 180
+seed = 5701
+
+[[splits]]
+name = "old3_match_hard"
+profile = "x3_match_hard"
+count = 120
+seed = 5702
+
+[[splits]]
+name = "old3_steep"
+profile = "x3_steep"
+count = 120
+seed = 5703
+
+[[splits]]
+name = "old3_far"
+profile = "x3_far"
+count = 120
+seed = 5704
+
+[[splits]]
+name = "old3_std"
+profile = "x3_std"
+count = 60
+seed = 5705
+
+[[splits]]
+name = "old3_bright"
+profile = "x3_bright"
+count = 60
+seed = 5706
+
+[[splits]]
+name = "old3_hard"
+profile = "x3_hard"
+count = 60
+seed = 5707
+
+[[splits]]
+name = "old3_bright_hard"
+profile = "x3_bright_hard"
+count = 60
+seed = 5708
+
+[[splits]]
+name = "old3_threes"
+profile = "x3_threes"
+count = 60
+seed = 5709
+
+[[splits]]
+name = "old3_signs"
+profile = "x3_signs"
+count = 60
+seed = 5710
+
+[[splits]]
+name = "old3_reach_steep"
+profile = "x3_reach_steep"
+count = 4500
+seed = 5721
+
+[[splits]]
+name = "old3_reach_far"
+profile = "x3_reach_far"
+count = 4500
+seed = 5722
+
+# Held-out test of the same turns and distances, never trained on. Its images start at 0. "test" in the name makes
+# build_v6_set.py keep it out of training.
+[profiles.reach_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+hard = true
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+distance_bands = [[1.0, 2.5, 5.0]]   # where the scene is built; reach then moves the camera
+reach = [[0.10, 75.0, 80.0, 1.0, 4.0], [0.22, 80.0, 85.0, 1.0, 4.0], [0.18, 85.0, 87.0, 1.0, 4.0], [0.25, 0.0, 60.0, 6.0, 7.0], [0.25, 0.0, 60.0, 7.0, 8.0]]
+[[splits]]
+name = "old_test_reach"
+profile = "reach_heldout"
+count = 600
+seed = 5801

@@ -498,15 +498,19 @@ fn gate_profile_is_the_same_for_every_face() {
     assert_eq!(split(&old), split(&new));
 }
 
-#[test]
-fn old_panel_config_builds_on_the_led_one() {
-    let root = tmp("old");
+fn old_config(test: &str) -> Config {
+    let root = tmp(&format!("old-{test}"));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
     for f in ["armor-v5-led.toml", "armor-v6-stickers.toml"] {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
     }
-    let (led, old) = (led_config("old"), Config::load(&root.join("armor-v6-stickers.toml")).unwrap());
+    Config::load(&root.join("armor-v6-stickers.toml")).unwrap()
+}
+
+#[test]
+fn old_panel_config_builds_on_the_led_one() {
+    let (led, old) = (led_config("old"), old_config("old"));
     let g = &old.geometry;
     assert!(g.led_panel.is_none() && g.sticker_panel.is_some());
     // The robot takes one panel size, so old bars and relabelled LED panels must agree.
@@ -545,4 +549,39 @@ fn an_overlay_cannot_remove_what_its_base_lacks() {
     let got = read_table(&root.join("b.toml")).unwrap();
     assert_eq!(got, toml::from_str::<toml::Table>("x = 1\n[t]\nz = [3]\n").unwrap());
     assert!(read_table(&root.join("c.toml")).is_err());
+}
+
+#[test]
+fn reach_rows_are_checked_and_reach_the_manifest() {
+    let mut cfg = old_config("reach");
+    let profile = |c: &Config, split: &str| {
+        let s = c.splits.iter().find(|s| s.name == split).unwrap();
+        serde_json::to_value(&c.profiles[&s.profile]).unwrap()
+    };
+    let far = profile(&cfg, "old3_reach_far");
+    assert_eq!(far["reach"], json!([[0.5, 0.0, 60.0, 6.0, 7.0], [0.5, 0.0, 60.0, 7.0, 8.0]]));
+    assert!(profile(&cfg, "old3_far").get("reach").is_none(), "other profiles stay as they were");
+    let mut ok = |rows: Vec<[f64; 5]>, objects: bool| {
+        let p = cfg.profiles.get_mut("x3_reach_far").unwrap();
+        (p.reach, p.objects) = (Some(rows), objects);
+        cfg.validate().is_ok()
+    };
+    let good = [1.0, 75.0, 80.0, 1.0, 4.0];
+    assert!(ok(vec![good], false));
+    assert!(!ok(vec![good], true), "objects scenes may have no lit panel");
+    assert!(!ok(vec![], false));
+    for (i, v) in [
+        (0, 0.5),
+        (0, -1.0),
+        (1, 80.0),
+        (1, -5.0),
+        (2, 90.0),
+        (3, 0.0),
+        (4, 1.0),
+        (4, f64::NAN),
+    ] {
+        let mut row = good;
+        row[i] = v;
+        assert!(!ok(vec![row], false), "{row:?}");
+    }
 }

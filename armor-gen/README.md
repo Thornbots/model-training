@@ -97,6 +97,9 @@ since the robot's PnP takes one.
   such a set with `check --bar-corners`. If the real bars measure differently,
   give both the size in metres: `--bar-size 0.1340 0.0596` and
   `check DIR --bar-corners 0.1340 0.0596`.
+- A profile with `reach` aims every view at one lit panel, at a turn and distance drawn from its rows:
+  `[share, turn from, turn to (degrees), distance from, distance to (m)]`. It retries up to 150 times until that panel
+  is labelled. `truth/` records the drawn values under `reach`, with `ok` false if no try worked.
 - With 0.7 px of corner noise at 2 to 5 m, these corners cost LED panels 0 to
   30% more yaw error and 20 to 55% more range error than their own.
 
