@@ -35,6 +35,7 @@ p.add_argument('--sim', type=Path)
 p.add_argument('--hdri', type=Path, help='directory holding the manifest HDRI sets by basename')
 p.add_argument('--bar-size', type=float, nargs=2, default=(0.131, 0.055), metavar=('SPACING', 'LENGTH'), help='old light bars in metres, for --corners bars')
 p.add_argument('--corners', choices=('native', 'bars'), default='native', help="bars: label LED panels where an old panel's light bar ends would be; needs --truth-only")
+p.add_argument('--fresh', action='store_true', help='load every picture from nothing: slow, to check the fast way against')
 p.add_argument('--truth-only', action='store_true', help='write labels/ and truth/ without rendering; same seeds, same labels')
 cli = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
 assert cli.corners == 'native' or cli.truth_only, '--corners bars only rewrites labels'
@@ -186,7 +187,7 @@ cam.data.sensor_width = 36
 cam.data.lens = 36 / (2 * math.tan(math.radians(69 / 2)))
 s.camera = cam
 maps = record.Maps(s, a.output) if ROBOTS and not cli.truth_only else None
-s.render.use_persistent_data = bool(ROBOTS)  # keep meshes and textures loaded between the views of a scene
+s.render.use_persistent_data = bool(ROBOTS) and FRAME_S <= 0.1 and not cli.fresh  # keep meshes and textures loaded within a clip; stills are faster without
 
 def material(name, color, emission=0.0, roughness=0.5, metallic=0.0, specular=0.5, coat=0.0):
     m = bpy.data.materials.new(name)
@@ -404,6 +405,18 @@ LED_COLOURS = (
 AGX_P = (0.12 if MATCH else 0.25) if TRACKED else 0.78
 
 
+def keep_loaded(mat):
+    """Hold a material in every scene, on a speck far below the floor. With persistent data, Cycles keeps a dead copy of a
+    material that leaves and comes back, and its image then never loads again: panels showed earlier scenes' numbers."""
+    o = bpy.data.objects.get('keep-loaded')
+    if o is None:
+        mesh = bpy.data.meshes.new('keep-loaded')
+        mesh.from_pydata([(0, 0, -90)] * 3, [], [(0, 1, 2)])
+        o = bpy.data.objects.new('keep-loaded', mesh)
+        bpy.context.collection.objects.link(o)
+    o.data.materials.append(mat)
+
+
 class LedSlot:
     """Reusable material and image for one panel's window."""
 
@@ -421,6 +434,7 @@ class LedSlot:
         bs = nd.get('Principled BSDF')
         lk.new(tex.outputs['Color'], bs.inputs['Emission Color'])
         bs.inputs['Emission Strength'].default_value = 1.0
+        keep_loaded(self.mat)
 
     def draw(self, d, sx, sy):
         """Splat the LEDs with per-axis blur sigma sx, sy in mm."""
@@ -2441,7 +2455,7 @@ SEQ_ROBOTS = (3, 24, 26, 20, 15, 12)  # chances of 0 to 5 robots in %; walls, ed
 
 
 SEQ_BANDS = ((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0))
-CLIP_BANDS = ((0.75, 1.6), (1.6, 3.0), (3.0, 5.5), (5.5, 8.0))  # training clips: half of the first robots are close
+CLIP_BANDS = ((0.68, 0.95), (0.95, 2.4), (2.4, 5.0), (5.0, 8.0))  # clips; to the centre, so panels are about 0.25 nearer
 
 
 def seq_distance(rng):
@@ -2463,12 +2477,13 @@ def sequence_scene(rng, room):
     fixed, movers, pending = [], [], []  # (x, y, radius); lists of positions over `times`
     eye = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5))
     lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
-    # Training clips take turns: every 32 in a row have each number with each distance once.
-    lap = None if a.heldout or jump else cur_scene_idx
+    # Clips take turns: every 32 in a row have each number with each distance once. The long held-out ones are drawn freely.
+    lap = None if jump or a.heldout and SEQUENCE > 120 else cur_scene_idx
     near = seq_distance(rng)
     if lap is not None:
         near = rng.uniform(*CLIP_BANDS[(lap + lap // 8) % 4])
     twins = len(lits) > 1 and lits[1] and not jump and rng.random() < 0.32  # two alike robots cross in view
+    clearance = 0.70 if lap is None else 0.66  # from the camera to a robot's centre
     beyond = near + 0.55 if lap is not None and near < 1.6 else 0.0  # leave a close robot its place: walls stand behind it
 
     # A ramp carries one robot; its plane tilts up to 15 degrees.
@@ -2558,7 +2573,7 @@ def sequence_scene(rng, room):
                 across = [math.sin(math.atan2(y1 - eye[1], x1 - eye[0]) - math.atan2(y0 - eye[1], x0 - eye[0])) for (x0, y0), (x1, y1) in ((seq['bots'][0]['track'][k], track[k]) for k in (0, -1))]
                 if across[0] * across[1] > 0 or abs(across[0] - across[1]) < 0.06:
                     continue
-            if all(inside(*q, 0.45) and (jump or apart(q, eye) > 0.70) and all(apart(q, f) > f[2] + 0.48 for f in fixed) for q in track) and all(apart(q, w) > 0.85 for m in movers for q, w in zip(track, m)):
+            if all(inside(*q, 0.45) and (jump or apart(q, eye) > clearance) and all(apart(q, f) > f[2] + 0.48 for f in fixed) for q in track) and all(apart(q, w) > 0.85 for m in movers for q, w in zip(track, m)):
                 movers.append(track)
                 break
         else:
@@ -2575,7 +2590,7 @@ def sequence_scene(rng, room):
 
     # Camera: height, lens and mount angle stay. In 60% it drives and follows a robot, sweeps or looks away and back.
     live = [q for q in seq['bots'] if q['bot']['lit']] or seq['bots']
-    clear = lambda q, k: all(apart(q, f) > f[2] + 0.3 for f in fixed) and all(apart(q, m[k]) > 0.70 for m in movers)
+    clear = lambda q, k: all(apart(q, f) > f[2] + 0.3 for f in fixed) and all(apart(q, m[k]) > clearance for m in movers)
     still = motion.Blend([0.0], [(0.0, 0.0)])
 
     def camera(rng, moving):

@@ -116,12 +116,16 @@ never trained on.
   stop and reverse on exact smooth paths (`blender/motion.py`), up to 4 m/s and 2 turns/s. Start and size of every chunk must be a
   multiple of `sequence`.
 - Wheels roll without slipping (`motion.Roll`); the crawler's belt and the rollers of omni and mecanum wheels do not turn.
-- In training sequences half of the first robots are 0.75-3 m away and spin; held-out ones keep an even spread of 0.85-8 m.
+- In sequences a quarter of the first robots have panels 0.4-0.7 m away and another quarter are within 2.4 m, nearly all spinning; held-out ones over 120 pictures keep an even spread of 0.85-8 m.
 - `record/<n>.json` holds the camera, every robot and all four of its panels, hidden or not: pose, speed, turn rate and
   the tracker's 14 values. `mask/` and `depth/` (`depth` = share of scenes) are half size. `blender/record.py` lists
   every field.
 - `scripts/check_record.py DIR...` projects each record back onto its picture and labels and checks sizes, tilt, ids and
   motion. `--sheet OUT.jpg --pick 50` draws them for a look by eye.
+- `scripts/check_faces.py LIBRARY.npz DIR...` reads the number and colour each clear panel shows in the finished picture and
+  compares them with the record. `learn LIBRARY.npz DIR...` makes the library from trusted pictures.
+- Within a clip, meshes and textures stay loaded (Cycles persistent data). `render_armor.py --fresh` loads everything anew for
+  each picture, to compare against. A material whose image is redrawn must go through `keep_loaded()`.
 - `like = "other"` starts a profile from another one.
 
 ## 16-bit check before publishing
