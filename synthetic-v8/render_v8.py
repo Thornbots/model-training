@@ -1,0 +1,1230 @@
+"""Render domain-randomized synthetic RoboMaster v8 armor scenes with Blender 4.3+ (OPTIX/METAL)."""
+import argparse
+import json
+import math
+import random
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Euler, Matrix, Vector
+
+p = argparse.ArgumentParser()
+p.add_argument('--assets', required=True, type=Path)
+p.add_argument('--sim', required=True, type=Path, help='Read-only sim checkout containing sentry and field CAD')
+p.add_argument('--hdri', required=True, type=Path, help='Directory containing .hdr indoor environment maps')
+p.add_argument('--output', required=True, type=Path)
+p.add_argument('--count', type=int, default=100)
+p.add_argument('--seed', type=int, default=101)
+p.add_argument('--heldout', action='store_true', help='Use distinct held-out scene/lighting mix')
+p.add_argument('--hard', action='store_true', help='Hard evaluation profile (more glare, occlusion, far, distractors)')
+p.add_argument('--off-panels', action='store_true', help='Heavy off/unlit 1/2/3/Sentry hard-negative panels')
+p.add_argument('--faces', choices=['sticker', 'mixed', 'matrix'], default='mixed')
+p.add_argument('--allow-wide', action='store_true', help='Include wide AM12 hero panels (disabled by default)')
+p.add_argument('--start-index', type=int, default=0)
+p.add_argument('--end-index', type=int, default=None)
+p.add_argument('--device', choices=['OPTIX', 'CUDA', 'METAL', 'CPU'], default='OPTIX')
+a = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
+
+end_index = a.end_index if a.end_index is not None else a.count
+a.output.mkdir(parents=True, exist_ok=True)
+for sub in ('images', 'labels', 'truth'):
+    (a.output / sub).mkdir(exist_ok=True)
+
+bpy.ops.object.select_all(action='SELECT')
+bpy.ops.object.delete(use_global=False)
+
+s = bpy.context.scene
+s.render.engine = 'CYCLES'
+s.cycles.samples = 8
+s.cycles.max_bounces = 4
+s.cycles.diffuse_bounces = 2
+s.cycles.glossy_bounces = 2
+s.cycles.transmission_bounces = 2
+s.cycles.transparent_max_bounces = 2
+s.cycles.use_denoising = True
+
+configured_device = 'CPU'
+if a.device in ('OPTIX', 'CUDA', 'METAL'):
+    try:
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        prefs.compute_device_type = a.device
+        prefs.get_devices()
+        matched = [d for d in prefs.devices if d.type == a.device]
+        if matched:
+            for d in prefs.devices:
+                d.use = (d.type == a.device)
+            s.cycles.device = 'GPU'
+            s.cycles.denoiser = 'OPTIX' if a.device == 'OPTIX' else 'OPENIMAGEDENOISE'
+            configured_device = a.device
+    except Exception as exc:
+        print(f'[render_v6] GPU setup failed ({exc}), falling back to CPU')
+if configured_device == 'CPU':
+    s.cycles.device = 'CPU'
+    s.cycles.denoiser = 'OPENIMAGEDENOISE'
+print(f'[render_v6] Cycles backend={configured_device} denoiser={s.cycles.denoiser}')
+
+s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 640, 480, 100
+s.render.image_settings.file_format = 'JPEG'
+s.render.image_settings.quality = 85
+s.render.motion_blur_shutter = 0.09
+
+s.use_nodes = True
+nodes = s.node_tree.nodes
+nodes.clear()
+layer = nodes.new('CompositorNodeRLayers')
+glare = nodes.new('CompositorNodeGlare')
+glare.glare_type = 'FOG_GLOW'
+glare.quality = 'MEDIUM'
+glare.threshold = 1.0
+out = nodes.new('CompositorNodeComposite')
+s.node_tree.links.new(layer.outputs['Image'], glare.inputs['Image'])
+s.node_tree.links.new(glare.outputs['Image'], out.inputs['Image'])
+
+s.world.use_nodes = True
+bpy.ops.object.camera_add()
+cam = bpy.context.object
+cam.data.sensor_fit = 'HORIZONTAL'
+cam.data.sensor_width = 36
+cam.data.lens = 36 / (2 * math.tan(math.radians(69 / 2)))
+s.camera = cam
+
+# Import small (AM02) and large (AM12) armor module meshes.
+meshes = []
+for name in ('AM02', 'AM12'):
+    bpy.ops.wm.obj_import(filepath=str(a.assets / 'CAD' / (name + '.obj')), forward_axis='Y', up_axis='Z')
+    obj = bpy.context.selected_objects[0]
+    for v in obj.data.vertices:
+        x, y, z = v.co
+        if name == 'AM02':
+            v.co = ((z + 45) / 1000, (y - 66) / 1000, (x + 7.907) / 1000)
+        else:
+            v.co = ((z + 45) / 1000, (x + 96.5) / 1000, (y - 226.282) / 1000)
+    obj.data.use_fake_user = True
+    meshes.append(obj.data)
+    bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def material(name, color, emission=0.0, roughness=0.5, metallic=0.0, specular=0.5, coat=0.0):
+    m = bpy.data.materials.new(name)
+    m.diffuse_color = (*color, 1)
+    m.use_nodes = True
+    bs = m.node_tree.nodes.get('Principled BSDF')
+    bs.inputs['Base Color'].default_value = (*color, 1)
+    bs.inputs['Roughness'].default_value = roughness
+    bs.inputs['Metallic'].default_value = metallic
+    bs.inputs['Specular IOR Level'].default_value = specular
+    bs.inputs['Coat Weight'].default_value = coat
+    bs.inputs['Emission Color'].default_value = (*color, 1)
+    bs.inputs['Emission Strength'].default_value = emission
+    return m
+
+
+def textured_material(name, color1, color2, scale, roughness=0.55, metallic=0.0):
+    m = material(name, color1, roughness=roughness, metallic=metallic)
+    nd, lk = m.node_tree.nodes, m.node_tree.links
+    noise = nd.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = scale
+    noise.inputs['Detail'].default_value = 4
+    ramp = nd.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = (*color1, 1)
+    ramp.color_ramp.elements[1].color = (*color2, 1)
+    lk.new(noise.outputs['Fac'], ramp.inputs['Fac'])
+    lk.new(ramp.outputs['Color'], nd.get('Principled BSDF').inputs['Base Color'])
+    return m
+
+
+def checker_material(name, color1, color2, scale, roughness=0.45):
+    m = material(name, color1, roughness=roughness)
+    nd, lk = m.node_tree.nodes, m.node_tree.links
+    chk = nd.new('ShaderNodeTexChecker')
+    chk.inputs['Scale'].default_value = scale
+    chk.inputs['Color1'].default_value = (*color1, 1)
+    chk.inputs['Color2'].default_value = (*color2, 1)
+    lk.new(chk.outputs['Color'], nd.get('Principled BSDF').inputs['Base Color'])
+    return m
+
+
+frame_mats = [
+    material('frame-dark', (0.04, 0.04, 0.045), roughness=0.45, specular=0.55),
+    material('frame-mid', (0.08, 0.08, 0.085), roughness=0.60, specular=0.45),
+    material('frame-gloss', (0.025, 0.025, 0.03), roughness=0.14, specular=0.85, coat=0.5),
+    material('frame-satin', (0.035, 0.035, 0.04), roughness=0.25, specular=0.70, coat=0.25),
+]
+unlit_bar_mat = material('bar-unlit', (0.18, 0.18, 0.20), emission=0.0, roughness=0.25, specular=0.75)
+
+blue_bar_palettes = [
+    (0.005, 0.04, 1.0),
+    (0.02, 0.22, 1.0),
+    (0.06, 0.48, 1.0),
+    (0.12, 0.68, 1.0),
+    (0.18, 0.78, 1.0),
+    (0.40, 0.72, 1.0),
+]
+red_bar_palettes = [
+    (1.0, 0.005, 0.005),
+    (1.0, 0.07, 0.01),
+    (1.0, 0.20, 0.02),
+    (1.0, 0.28, 0.02),
+    (1.0, 0.42, 0.05),
+    (1.0, 0.48, 0.36),
+]
+bar_mats = [
+    [material(f'bar-b-{i}', col, emission=25.0, roughness=0.2) for i, col in enumerate(blue_bar_palettes)],
+    [material(f'bar-r-{i}', col, emission=25.0, roughness=0.2) for i, col in enumerate(red_bar_palettes)],
+]
+distractor_mats = [
+    material('dist-blue', (0.01, 0.25, 1.0), emission=9.0),
+    material('dist-red', (1.0, 0.08, 0.02), emission=9.0),
+    material('dist-orange', (1.0, 0.35, 0.02), emission=8.0),
+    material('dist-yellow', (1.0, 0.72, 0.05), emission=7.0),
+    material('dist-green', (0.05, 0.85, 0.15), emission=6.0),
+    material('dist-cyan', (0.05, 0.85, 0.95), emission=7.0),
+    material('dist-white', (0.95, 0.95, 0.95), emission=4.0),
+]
+
+floor_mats = [
+    textured_material('floor-concrete-light', (0.36, 0.36, 0.35), (0.48, 0.48, 0.47), 6, roughness=0.75),
+    textured_material('floor-concrete-mid', (0.20, 0.20, 0.21), (0.30, 0.30, 0.29), 10, roughness=0.70),
+    checker_material('floor-tile-lab', (0.44, 0.45, 0.47), (0.34, 0.35, 0.37), 24, roughness=0.35),
+    textured_material('floor-mat-dark', (0.06, 0.06, 0.07), (0.13, 0.13, 0.14), 16, roughness=0.82),
+    textured_material('floor-warm-gym', (0.36, 0.30, 0.22), (0.48, 0.40, 0.30), 8, roughness=0.55),
+    textured_material('floor-slate', (0.14, 0.16, 0.19), (0.24, 0.26, 0.29), 22, roughness=0.60),
+    checker_material('floor-carpet-office', (0.15, 0.17, 0.21), (0.19, 0.21, 0.25), 32, roughness=0.88),
+]
+wall_mats = [
+    textured_material('wall-white', (0.72, 0.72, 0.70), (0.80, 0.80, 0.78), 4, roughness=0.75),
+    textured_material('wall-beige', (0.62, 0.55, 0.44), (0.72, 0.64, 0.52), 5, roughness=0.75),
+    textured_material('wall-gray', (0.32, 0.33, 0.35), (0.40, 0.41, 0.43), 6, roughness=0.70),
+    textured_material('wall-dark', (0.07, 0.07, 0.08), (0.12, 0.12, 0.14), 8, roughness=0.70),
+    textured_material('wall-wood', (0.42, 0.28, 0.16), (0.52, 0.36, 0.22), 14, roughness=0.60),
+    textured_material('wall-brick-red', (0.42, 0.19, 0.15), (0.54, 0.26, 0.20), 18, roughness=0.80),
+]
+prop_mats = {
+    'cardboard': textured_material('prop-cardboard', (0.48, 0.35, 0.21), (0.58, 0.44, 0.28), 12, roughness=0.85),
+    'wood_desk': textured_material('prop-wood-desk', (0.45, 0.32, 0.19), (0.56, 0.41, 0.26), 16, roughness=0.45),
+    'metal_rack': textured_material('prop-metal-rack', (0.38, 0.40, 0.43), (0.50, 0.52, 0.55), 10, roughness=0.35, metallic=0.8),
+    'wire_red': material('wire-red', (0.72, 0.06, 0.05), roughness=0.4),
+    'wire_blue': material('wire-blue', (0.05, 0.16, 0.75), roughness=0.4),
+    'wire_yellow': material('wire-yellow', (0.82, 0.65, 0.05), roughness=0.4),
+    'wire_black': material('wire-black', (0.03, 0.03, 0.03), roughness=0.5),
+    'screen_dark': material('screen-dark', (0.04, 0.05, 0.07), emission=0.8, roughness=0.12, specular=0.85, coat=0.6),
+    'screen_bright': material('screen-bright', (0.45, 0.58, 0.72), emission=2.2, roughness=0.15, specular=0.8),
+}
+
+chassis_mats = [
+    material('chassis-black', (0.02, 0.02, 0.025), roughness=0.55),
+    material('chassis-dark-gray', (0.12, 0.13, 0.15), roughness=0.5),
+    material('chassis-silver', (0.48, 0.50, 0.53), roughness=0.35, metallic=0.65),
+    material('chassis-white', (0.72, 0.72, 0.70), roughness=0.45),
+    textured_material('chassis-carbon', (0.015, 0.015, 0.015), (0.09, 0.09, 0.09), 80, roughness=0.45),
+]
+shell_mats = [
+    material('team-blue-shell', (0.02, 0.06, 0.32), roughness=0.45),
+    material('team-red-shell', (0.34, 0.025, 0.02), roughness=0.45),
+]
+bumper_mats = [
+    material('bumper-dark', (0.03, 0.03, 0.03), roughness=0.6),
+    material('bumper-white', (0.78, 0.78, 0.76), roughness=0.45),
+    material('bumper-yellow', (0.78, 0.58, 0.04), roughness=0.45),
+]
+
+face_mats = {}
+for identity, file in enumerate(('1.png', '2.png', '3.png', 'Sentry.png')):
+    for color in range(2):
+        for matrix in (False, True):
+            m = bpy.data.materials.new(f'{identity}-{color}-{matrix}')
+            m.use_nodes = True
+            nd, lk = m.node_tree.nodes, m.node_tree.links
+            bs = nd.get('Principled BSDF')
+            tex = nd.new('ShaderNodeTexImage')
+            tex.image = bpy.data.images.load(str(a.assets / 'image' / file), check_existing=True)
+            if matrix:
+                tex.interpolation = 'Closest'
+                coord = nd.new('ShaderNodeTexCoord')
+                scale_n = nd.new('ShaderNodeVectorMath')
+                scale_n.label = 'grid_scale'
+                scale_n.operation = 'SCALE'
+                scale_n.inputs[3].default_value = 24
+                floor_n = nd.new('ShaderNodeVectorMath')
+                floor_n.operation = 'FLOOR'
+                inv = nd.new('ShaderNodeVectorMath')
+                inv.label = 'grid_inverse'
+                inv.operation = 'SCALE'
+                inv.inputs[3].default_value = 1 / 24
+                lk.new(coord.outputs['UV'], scale_n.inputs[0])
+                lk.new(scale_n.outputs[0], floor_n.inputs[0])
+                lk.new(floor_n.outputs[0], inv.inputs[0])
+                lk.new(inv.outputs[0], tex.inputs['Vector'])
+                frac = nd.new('ShaderNodeVectorMath')
+                frac.operation = 'FRACTION'
+                delta = nd.new('ShaderNodeVectorMath')
+                delta.operation = 'SUBTRACT'
+                delta.inputs[1].default_value = (0.5, 0.5, 0.0)
+                dot = nd.new('ShaderNodeVectorMath')
+                dot.operation = 'LENGTH'
+                mask = nd.new('ShaderNodeMath')
+                mask.operation = 'LESS_THAN'
+                mask.inputs[1].default_value = 0.34
+                lk.new(scale_n.outputs[0], frac.inputs[0])
+                lk.new(frac.outputs[0], delta.inputs[0])
+                lk.new(delta.outputs[0], dot.inputs[0])
+                lk.new(dot.outputs['Value'], mask.inputs[0])
+                masked = nd.new('ShaderNodeMixRGB')
+                masked.blend_type = 'MULTIPLY'
+                masked.inputs[0].default_value = 1.0
+                lk.new(tex.outputs['Color'], masked.inputs[1])
+                lk.new(mask.outputs[0], masked.inputs[2])
+                tint = nd.new('ShaderNodeMixRGB')
+                tint.blend_type = 'MULTIPLY'
+                tint.inputs[0].default_value = 1.0
+                tint.inputs[2].default_value = ((0.25, 0.45, 1.0, 1.0) if color == 0 else (1.0, 0.25, 0.25, 1.0))
+                lk.new(masked.outputs[0], tint.inputs[1])
+                lk.new(tint.outputs[0], bs.inputs['Base Color'])
+                lk.new(tint.outputs[0], bs.inputs['Emission Color'])
+                bs.inputs['Emission Strength'].default_value = 1.2
+                bs.inputs['Roughness'].default_value = 0.4
+            else:
+                gain = nd.new('ShaderNodeMixRGB')
+                gain.label = 'sticker_gain'
+                gain.blend_type = 'MULTIPLY'
+                gain.inputs[0].default_value = 1.0
+                gain.inputs[2].default_value = (0.8, 0.8, 0.8, 1.0)
+                lk.new(tex.outputs['Color'], gain.inputs[1])
+                lk.new(gain.outputs[0], bs.inputs['Base Color'])
+                bs.inputs['Roughness'].default_value = 0.45
+            face_mats[identity, color, matrix] = m
+
+
+def cube(name, location, scale, mat, parent=None, rotation=(0, 0, 0), dynamic=True):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=location, rotation=rotation)
+    o = bpy.context.object
+    o.name = name
+    o.dimensions = scale
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    if dynamic:
+        o['dynamic'] = True
+    return o
+
+
+def cylinder(name, location, radius, depth, mat, parent=None, rotation=(0, 0, 0), dynamic=True):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=radius, depth=depth, location=location, rotation=rotation)
+    o = bpy.context.object
+    o.name = name
+    o.data.materials.append(mat)
+    if parent:
+        o.parent = parent
+    if dynamic:
+        o['dynamic'] = True
+    return o
+
+
+def project(point, img_w, img_h):
+    v = world_to_camera_view(s, cam, point)
+    return (v.x * img_w, (1 - v.y) * img_h)
+
+
+def load_stl(path):
+    bpy.ops.wm.stl_import(filepath=str(path))
+    obj = bpy.context.selected_objects[0]
+    data = obj.data
+    data.use_fake_user = True
+    bpy.data.objects.remove(obj, do_unlink=True)
+    return data
+
+
+robot_dir = a.sim / 'urdf/sentry_v2'
+robot_names = ['root', 'head', 'head_pitch'] + [f'{part}_{i}' for part in ('carrier', 'wheel') for i in range(4)]
+robot_meshes = {name: load_stl(robot_dir / 'meshes' / f'{name}.stl') for name in robot_names}
+urdf = ET.parse(robot_dir / 'sentry_v2.urdf').getroot()
+joints = {}
+for joint in urdf.findall('joint'):
+    origin = joint.find('origin')
+    if origin is not None:
+        xyz = tuple(float(v) for v in origin.get('xyz', '0 0 0').split())
+        rpy = tuple(float(v) for v in origin.get('rpy', '0 0 0').split())
+        joints[joint.get('name')] = (xyz, rpy)
+
+
+def part(name, data, parent, location=(0, 0, 0), rotation=(0, 0, 0), mat=None):
+    obj = bpy.data.objects.new(name, data)
+    bpy.context.collection.objects.link(obj)
+    obj.parent = parent
+    obj.location = location
+    obj.rotation_euler = rotation
+    obj['dynamic'] = True
+    if mat:
+        if not data.materials:
+            data.materials.append(mat)
+        obj.material_slots[0].link = 'OBJECT'
+        obj.material_slots[0].material = mat
+    return obj
+
+
+def empty(name, parent=None, location=(0, 0, 0), rotation=(0, 0, 0)):
+    obj = bpy.data.objects.new(name, None)
+    bpy.context.collection.objects.link(obj)
+    obj.parent = parent
+    obj.location = location
+    obj.rotation_euler = rotation
+    obj['dynamic'] = True
+    return obj
+
+
+arena_mats = {
+    'floor': material('arena floor', (0.50, 0.50, 0.49), roughness=0.65),
+    'platform': material('arena platform', (0.48, 0.48, 0.47), roughness=0.6),
+    'pole': material('arena poles', (0.42, 0.42, 0.44), roughness=0.5),
+    'wood': material('arena wood', (0.56, 0.42, 0.28), roughness=0.6),
+    'bumpy_road': material('arena road', (0.14, 0.14, 0.15), roughness=0.8),
+    'dark': material('arena dark', (0.12, 0.12, 0.14), roughness=0.6),
+    'tape_red': material('red tape', (0.78, 0.05, 0.05), roughness=0.45),
+    'tape_blue': material('blue tape', (0.05, 0.12, 0.78), roughness=0.45),
+    'tape_green': material('green tape', (0.06, 0.58, 0.10), roughness=0.45),
+}
+arena_arcc = []
+for name, mat in arena_mats.items():
+    data = load_stl(a.sim / 'world/arcc_s2_3v3/meshes' / f'visual_{name}.stl')
+    obj = bpy.data.objects.new(f'arena-{name}', data)
+    bpy.context.collection.objects.link(obj)
+    data.materials.append(mat)
+    arena_arcc.append(obj)
+
+spooky_data = load_stl(a.sim / 'world/spooky_scrim_2v2/meshes/Field.stl')
+spooky_mat = material('spooky field', (0.58, 0.58, 0.58), roughness=0.55)
+spooky_data.materials.append(spooky_mat)
+spooky_obj = bpy.data.objects.new('arena-spooky', spooky_data)
+spooky_obj.location = (-4.29366732, -2.60159492, 0.0)
+bpy.context.collection.objects.link(spooky_obj)
+
+hdri_images = [bpy.data.images.load(str(path), check_existing=True) for path in sorted(a.hdri.glob('*.hdr'))]
+if not hdri_images:
+    raise ValueError('--hdri must contain at least one .hdr file')
+
+world_nodes = s.world.node_tree.nodes
+world_links = s.world.node_tree.links
+background = world_nodes.get('Background')
+env_coord = world_nodes.new('ShaderNodeTexCoord')
+env_map = world_nodes.new('ShaderNodeMapping')
+env = world_nodes.new('ShaderNodeTexEnvironment')
+world_links.new(env_coord.outputs['Generated'], env_map.inputs['Vector'])
+world_links.new(env_map.outputs['Vector'], env.inputs['Vector'])
+
+panel_rotation = Matrix(((0, 0, 1), (1, 0, 0), (0, 1, 0))).to_4x4().to_euler()
+
+
+def camera_point(point):
+    v = cam.matrix_world.inverted() @ point
+    return [v.x, -v.y, -v.z]
+
+
+def belongs_to(obj, ancestor):
+    while obj:
+        if obj == ancestor:
+            return True
+        obj = obj.parent
+    return False
+
+
+def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, matrix, blank, bar_mat, fmat, lit=True):
+    mount = empty('armor mount', parent, mount_loc, mount_rot)
+    panel = empty('panel', mount)
+    panel.rotation_euler = panel_rotation
+    mesh = meshes[1] if use_large else meshes[0]
+    part('armor CAD', mesh, panel, mat=fmat)
+    spacing = 0.220 if use_large else 0.1258
+    length = 0.060
+    bmat = bar_mat if lit else unlit_bar_mat
+    for side in (-1, 1):
+        cube('bar', (side * spacing / 2, 0, 0.004), (0.010, length, 0.008), bmat, panel)
+    bpy.ops.mesh.primitive_plane_add(size=1)
+    face = bpy.context.object
+    face.parent = panel
+    face.location = (0, 0, 0.002)
+    face.scale = (0.115, 0.105, 1) if use_large else (spacing - 0.012, 0.115, 1)
+    face['dynamic'] = True
+    assert not blank and identity in (0, 1, 2, 3), f'Invalid armor face: identity={identity} blank={blank}'
+    face.data.materials.append(face_mats[identity, color, matrix])
+    return panel, spacing, length, use_large
+
+
+def build_boxy_robot(location, yaw, spin, color, rng, lit=True):
+    robot = empty('boxy-robot', location=location)
+    for frame, offset in ((0, -1), (1, 0), (2, 1)):
+        robot.rotation_euler.z = yaw + offset * spin
+        robot.keyframe_insert(data_path='rotation_euler', frame=frame)
+    s.frame_set(1)
+    body_mat = rng.choice(chassis_mats + [shell_mats[color]])
+    w_len = rng.uniform(0.38, 0.50)
+    w_wid = rng.uniform(0.36, 0.48)
+    h_bod = rng.uniform(0.14, 0.24)
+    z_base = rng.uniform(0.08, 0.13)
+    cube('boxy-base', (0, 0, z_base + h_bod / 2), (w_len, w_wid, h_bod), body_mat, robot)
+    rail_mat = chassis_mats[2]
+    for sy in (-1, 1):
+        cube('rail-x', (0, sy * w_wid * 0.48, z_base + h_bod + 0.01), (w_len * 0.95, 0.025, 0.025), rail_mat, robot)
+    w_rad = rng.uniform(0.055, 0.080)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cylinder('boxy-wheel', (sx * (w_len * 0.42), sy * (w_wid * 0.52), w_rad),
+                     w_rad, 0.045, chassis_mats[0], robot, rotation=(math.pi / 2, 0, 0))
+            cylinder('boxy-hub', (sx * (w_len * 0.42), sy * (w_wid * 0.55), w_rad),
+                     w_rad * 0.45, 0.01, rail_mat, robot, rotation=(math.pi / 2, 0, 0))
+    if rng.random() < 0.55:
+        bmat = rng.choice(bumper_mats)
+        cube('bumper-fb', (0, 0, z_base + 0.015), (w_len + 0.07, w_wid + 0.07, 0.028), bmat, robot)
+    turret_z = z_base + h_bod + rng.uniform(0.03, 0.075)
+    cube('turret', (0, 0, turret_z), (0.18, 0.18, 0.16), rng.choice(chassis_mats), robot)
+    cube('barrel', (0.16, 0, turret_z + 0.02), (0.28, 0.04, 0.04), chassis_mats[0], robot)
+    if rng.random() < 0.5:
+        cylinder('lidar-puck', (0, 0, turret_z + 0.10), 0.045, 0.05, chassis_mats[0], robot)
+    if rng.random() < 0.65:
+        ref_z = turret_z + rng.uniform(0.09, 0.16)
+        ref_mat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit else unlit_bar_mat
+        cube('referee-hp-bar', (0.02, 0, ref_z), (0.02, 0.22, 0.016), ref_mat, robot)
+    return robot, w_len, w_wid, z_base + 0.115
+
+
+def build_sentry_robot(location, yaw, spin, color, rng, lit=True):
+    robot = empty('robot', location=location)
+    variant = rng.randrange(3)
+    robot.scale = (rng.uniform(0.9, 1.15) if variant == 1 else rng.uniform(0.95, 1.05),
+                   rng.uniform(0.9, 1.1), rng.uniform(0.95, 1.05))
+    for frame, offset in ((0, -1), (1, 0), (2, 1)):
+        robot.rotation_euler.z = yaw + offset * spin
+        robot.keyframe_insert(data_path='rotation_euler', frame=frame)
+    s.frame_set(1)
+    part('chassis', robot_meshes['root'], robot, mat=rng.choice(chassis_mats + [shell_mats[color]]))
+    head_xyz, head_rpy = joints['headlink']
+    head = empty('head yaw', robot, head_xyz, head_rpy)
+    head.rotation_euler.z = rng.uniform(-math.pi, math.pi)
+    if variant == 2:
+        head.scale.z = rng.uniform(1.05, 1.15)
+    part('gimbal head', robot_meshes['head'], head, mat=rng.choice(chassis_mats + [shell_mats[color]]))
+    pitch_xyz, pitch_rpy = joints['headpitch']
+    pitch = empty('head pitch', head, pitch_xyz, pitch_rpy)
+    pitch.rotation_euler.y = rng.uniform(-0.3, 0.3)
+    part('barrel', robot_meshes['head_pitch'], pitch, mat=rng.choice(chassis_mats))
+    for i in range(4):
+        xyz, rpy = joints[f'suspension_{i}']
+        carrier = empty(f'carrier-{i}', robot, xyz, rpy)
+        part('carrier', robot_meshes[f'carrier_{i}'], carrier, mat=rng.choice(chassis_mats))
+        wheel = part('wheel', robot_meshes[f'wheel_{i}'], carrier, mat=chassis_mats[0])
+        wheel.rotation_euler[1 - i % 2] = rng.uniform(-math.pi, math.pi)
+    led_mat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit else unlit_bar_mat
+    cube('referee indicator', (0, 0.16, 0.30), (0.20, 0.015, 0.012), led_mat, robot)
+    return robot
+
+
+def build_aluminum_robot(location, yaw, spin, color, rng, lit=True):
+    """Open 80/20 silver-aluminum extrusion robot matching Thornbots hardware test chassis."""
+    robot = empty('aluminum-robot', location=location)
+    for frame, offset in ((0, -1), (1, 0), (2, 1)):
+        robot.rotation_euler.z = yaw + offset * spin
+        robot.keyframe_insert(data_path='rotation_euler', frame=frame)
+    s.frame_set(1)
+    alu_mat = chassis_mats[2]
+    dark_mat = chassis_mats[0]
+    w_len = rng.uniform(0.40, 0.52)
+    w_wid = rng.uniform(0.38, 0.50)
+    h_bod = rng.uniform(0.16, 0.24)
+    z_base = rng.uniform(0.075, 0.115)
+    beam = 0.024
+
+    # Open 80/20 frame perimeter rails (top & bottom) + vertical corner posts
+    for sz in (z_base, z_base + h_bod):
+        for sy in (-1, 1):
+            cube('alu-rail-x', (0, sy * w_wid * 0.46, sz), (w_len, beam, beam), alu_mat, robot)
+        for sx in (-1, 1):
+            cube('alu-rail-y', (sx * w_len * 0.46, 0, sz), (beam, w_wid, beam), alu_mat, robot)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cube('alu-post', (sx * w_len * 0.46, sy * w_wid * 0.46, z_base + h_bod / 2), (beam, beam, h_bod), alu_mat, robot)
+    # Interior exposed components + wiring
+    cube('alu-battery', (0, 0, z_base + 0.05), (0.14, 0.10, 0.08), dark_mat, robot)
+    for m_i in range(2):
+        cube('alu-motor', (rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), z_base + 0.06), (0.08, 0.06, 0.06), chassis_mats[1], robot)
+        wmat = rng.choice([prop_mats['wire_red'], prop_mats['wire_yellow'], prop_mats['wire_black']])
+        cube('alu-wire', (rng.uniform(-0.14, 0.14), rng.uniform(-0.14, 0.14), z_base + h_bod * 0.55), (0.18, 0.012, 0.012), wmat, robot, rotation=(0, 0, rng.uniform(-1, 1)))
+
+    # Upright gimbal tower (open silver extrusions)
+    tw, th = rng.uniform(0.14, 0.20), rng.uniform(0.16, 0.26)
+    for sy in (-1, 1):
+        cube('gantry-post', (0, sy * tw * 0.45, z_base + h_bod + th / 2), (beam, beam, th), alu_mat, robot)
+    cube('gantry-top', (0, 0, z_base + h_bod + th), (0.16, tw, beam), alu_mat, robot)
+    cube('gantry-hopper', (0, 0, z_base + h_bod + th + 0.07), (0.16, 0.15, 0.12), dark_mat, robot)
+
+    # Mecanum wheels
+    w_rad = rng.uniform(0.065, 0.082)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cylinder('mec-wheel', (sx * (w_len * 0.42), sy * (w_wid * 0.54), w_rad),
+                     w_rad, 0.052, dark_mat, robot, rotation=(math.pi / 2, 0, 0))
+            cylinder('mec-hub', (sx * (w_len * 0.42), sy * (w_wid * 0.57), w_rad),
+                     w_rad * 0.55, 0.014, alu_mat, robot, rotation=(math.pi / 2, 0, 0))
+
+    # Bright horizontal referee HP bar on upper frame rail (unlit when robot is off)
+    ref_mat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit else unlit_bar_mat
+    cube('alu-ref-bar', (w_len * 0.15, 0, z_base + h_bod + 0.045), (0.022, 0.26, 0.018), ref_mat, robot)
+    return robot, w_len, w_wid, z_base + 0.115
+
+
+def build_rune_distractor(location, yaw, color, rng):
+    """Unlabelled Base/Outpost Rune panel with vertical bars + white pyramid emblem (negative distractor)."""
+    rune = empty('rune-distractor', location=location, rotation=(0, 0, yaw))
+    cube('rune-post', (0, 0, 0.28), (0.28, 0.26, 0.56), chassis_mats[1], rune)
+    cube('rune-plate', (0.15, 0, 0.34), (0.02, 0.24, 0.16), frame_mats[0], rune, rotation=(0, -0.25, 0))
+    rmat = bar_mats[color][rng.randrange(len(bar_mats[color]))]
+    for sy in (-0.095, 0.095):
+        cube('rune-bar', (0.165, sy, 0.34), (0.012, 0.012, 0.075), rmat, rune, rotation=(0, -0.25, 0))
+    # Glowing/white pyramid / Rune chevrons inside plate (distinguishes Outpost/Base from numbered armor)
+    wmat = distractor_mats[-1]
+    cube('rune-chev-l', (0.164, -0.022, 0.34), (0.010, 0.012, 0.055), wmat, rune, rotation=(-0.38, -0.25, 0))
+    cube('rune-chev-r', (0.164, 0.022, 0.34), (0.010, 0.012, 0.055), wmat, rune, rotation=(0.38, -0.25, 0))
+    cube('rune-chev-b', (0.164, 0.0, 0.315), (0.010, 0.052, 0.010), wmat, rune, rotation=(0, -0.25, 0))
+    return rune
+
+
+def add_indoor_clutter(cam_base_loc, flat_fwd, flat_right, rng, min_d=2.8, max_d=7.8, count=3):
+    for c_i in range(count):
+        cd = rng.uniform(min_d, max_d)
+        # Keep clutter laterally clear of the direct camera-to-target lane unless well behind target
+        side = rng.choice((-1.0, 1.0))
+        cu = side * rng.uniform(0.32, 0.65) * cd if cd < min_d + 1.2 else rng.uniform(-0.55, 0.55) * cd
+        cx = cam_base_loc.x + flat_fwd.x * cd + flat_right.x * cu
+        cy = cam_base_loc.y + flat_fwd.y * cd + flat_right.y * cu
+        kind = rng.choice(('cardboard', 'rack', 'desk', 'monitor', 'wire'))
+        yaw = rng.uniform(-math.pi, math.pi)
+        if kind == 'cardboard':
+            cw, cl, ch = rng.uniform(0.28, 0.52), rng.uniform(0.25, 0.48), rng.uniform(0.22, 0.50)
+            cube(f'clutter-box-{c_i}', (cx, cy, ch / 2), (cw, cl, ch), prop_mats['cardboard'], rotation=(0, 0, yaw))
+        elif kind == 'rack':
+            cw, cl, ch = rng.uniform(0.6, 1.1), rng.uniform(0.35, 0.50), rng.uniform(1.0, 1.8)
+            for sx in (-cw / 2 + 0.02, cw / 2 - 0.02):
+                for sy in (-cl / 2 + 0.02, cl / 2 - 0.02):
+                    rx = cx + sx * math.cos(yaw) - sy * math.sin(yaw)
+                    ry = cy + sx * math.sin(yaw) + sy * math.cos(yaw)
+                    cube(f'rack-post-{c_i}', (rx, ry, ch / 2), (0.04, 0.04, ch), prop_mats['metal_rack'])
+            for sz in (0.3, 0.85, 1.4):
+                if sz < ch:
+                    cube(f'rack-shelf-{c_i}', (cx, cy, sz), (cw, cl, 0.03), prop_mats['metal_rack'], rotation=(0, 0, yaw))
+        elif kind == 'desk':
+            tw, tl, th = rng.uniform(0.9, 1.4), rng.uniform(0.55, 0.75), rng.uniform(0.70, 0.80)
+            cube(f'desk-top-{c_i}', (cx, cy, th), (tw, tl, 0.04), prop_mats['wood_desk'], rotation=(0, 0, yaw))
+            for sx in (-tw * 0.42, tw * 0.42):
+                for sy in (-tl * 0.40, tl * 0.40):
+                    lx = cx + sx * math.cos(yaw) - sy * math.sin(yaw)
+                    ly = cy + sx * math.sin(yaw) + sy * math.cos(yaw)
+                    cube(f'desk-leg-{c_i}', (lx, ly, th / 2), (0.04, 0.04, th), prop_mats['metal_rack'])
+        elif kind == 'monitor':
+            mz = rng.uniform(0.75, 1.15)
+            cube(f'mon-stand-{c_i}', (cx, cy, mz / 2), (0.14, 0.14, mz), chassis_mats[0], rotation=(0, 0, yaw))
+            scr_mat = rng.choice([prop_mats['screen_dark'], prop_mats['screen_bright']])
+            cube(f'mon-panel-{c_i}', (cx, cy, mz + 0.16), (0.48, 0.03, 0.28), scr_mat, rotation=(0, 0, yaw))
+            cube(f'mon-led-{c_i}', (cx, cy, mz + 0.03), (0.02, 0.035, 0.012), rng.choice(distractor_mats), rotation=(0, 0, yaw))
+        else:
+            wmat = rng.choice([prop_mats['wire_red'], prop_mats['wire_blue'], prop_mats['wire_yellow'], prop_mats['wire_black']])
+            cube(f'wire-{c_i}', (cx, cy, 0.008), (rng.uniform(0.5, 1.4), 0.015, 0.015), wmat, rotation=(0, 0, yaw))
+
+
+KELVIN_PALETTES = [
+    (1.00, 0.78, 0.56),
+    (1.00, 0.87, 0.72),
+    (1.00, 0.96, 0.91),
+    (0.88, 0.94, 1.00),
+    (0.80, 0.89, 1.00),
+]
+
+
+RES_CHOICES = (
+    (640, 480),
+)
+RES_WEIGHTS = (100,)
+
+
+def delete_subtree(obj):
+    if obj is None:
+        return
+    for ch in list(obj.children):
+        delete_subtree(ch)
+    if obj.name in bpy.data.objects:
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def evaluate_pending(pending, img_w, img_h):
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    labels, truth = [], []
+    clipped_actors = []
+    for actor_root, cls, color, identity, matrix, lit, panel, spacing, length, use_large in pending:
+        if not lit:
+            continue
+        if actor_root is not None and actor_root.name not in bpy.data.objects:
+            continue
+        pos = panel.matrix_world @ Vector((0, 0, 0.008))
+        normal = (panel.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
+        to_cam = cam.location - pos
+        if to_cam.length <= 0.12 or normal.dot(to_cam.normalized()) <= 0.05:
+            continue
+        pts = [panel.matrix_world @ Vector((x, y, 0.008))
+               for x, y in ((-spacing / 2, length / 2), (spacing / 2, length / 2),
+                            (spacing / 2, -length / 2), (-spacing / 2, -length / 2))]
+        uv = [project(point, img_w, img_h) for point in pts]
+        in_bounds = [0 <= x < img_w and 0 <= y < img_h for x, y in uv]
+        partial_clip = False
+        if not all(in_bounds):
+            if sum(in_bounds) < 2:
+                if any(in_bounds):
+                    clipped_actors.append(actor_root)
+                continue
+            partial_clip = True
+        paired = sorted(zip(uv, pts), key=lambda pair: pair[0][1])
+        paired = sorted(paired[:2], key=lambda pair: pair[0][0]) + sorted(paired[2:], key=lambda pair: pair[0][0], reverse=True)
+        visibility = []
+        for (px, py), point in paired:
+            if not (0 <= px < img_w and 0 <= py < img_h):
+                visibility.append(0)
+                continue
+            ray = point - cam.location
+            hit, _, _, _, obj, _ = s.ray_cast(depsgraph, cam.location, ray.normalized(), distance=ray.length - 0.001)
+            visibility.append(0 if hit and not belongs_to(obj, panel) else 2)
+        if sum(vis == 2 for vis in visibility) < 2:
+            if partial_clip:
+                clipped_actors.append(actor_root)
+            continue
+        box_half_h = 0.048
+        box_half_w = spacing / 2 + 0.005
+        corners = [project(panel.matrix_world @ Vector((sx * box_half_w, sy * box_half_h, 0.008)), img_w, img_h)
+                   for sx in (-1, 1) for sy in (-1, 1)]
+        xs, ys = zip(*corners)
+        raw_area = max(1.0, (max(xs) - min(xs)) * (max(ys) - min(ys)))
+        x0, x1 = max(0.0, min(xs)), min(float(img_w), max(xs))
+        y0, y1 = max(0.0, min(ys)), min(float(img_h), max(ys))
+        vis_area = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+        if x1 - x0 < 5.0 or y1 - y0 < 5.0 or vis_area < 0.34 * raw_area:
+            if partial_clip:
+                clipped_actors.append(actor_root)
+            continue
+        kpt_fields = []
+        for (x, y), vis in zip([p for p, _ in paired], visibility):
+            if vis == 0:
+                kpt_fields.extend([0.0, 0.0, 0])
+            else:
+                kpt_fields.extend([x / img_w, y / img_h, vis])
+        labels.append(' '.join(map(str, [
+            cls, (x0 + x1) / (2.0 * img_w), (y0 + y1) / (2.0 * img_h), (x1 - x0) / img_w, (y1 - y0) / img_h,
+        ] + kpt_fields)))
+        normal_cam = cam.matrix_world.to_quaternion().inverted() @ normal
+        face_kind = 'matrix' if matrix else 'sticker'
+        truth.append(dict(
+            class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_kind, large=use_large,
+            keypoints_camera=[camera_point(point) for _, point in paired], visibility=visibility,
+            position=camera_point(pos), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
+            spacing=(pts[1] - pts[0]).length, length=(pts[3] - pts[0]).length,
+        ))
+    return labels, truth, clipped_actors
+
+
+instance_index = a.start_index * 3
+for index in range(a.start_index, end_index):
+    rng = random.Random(a.seed * 100000 + index)
+    for obj in list(bpy.data.objects):
+        if obj.get('dynamic'):
+            bpy.data.objects.remove(obj, do_unlink=True)
+    cam.animation_data_clear()
+    for data in list(bpy.data.meshes):
+        if data.users == 0 and data not in meshes and data not in robot_meshes.values():
+            bpy.data.meshes.remove(data)
+    for action in list(bpy.data.actions):
+        if action.users == 0:
+            bpy.data.actions.remove(action)
+    for link in list(background.inputs['Color'].links):
+        world_links.remove(link)
+
+    use_agx = rng.random() < 0.78
+    s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
+
+    img_w, img_h = rng.choices(RES_CHOICES, RES_WEIGHTS)[0]
+    s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = img_w, img_h, 100
+
+    hfov_deg = rng.uniform(66.5, 71.5)
+    cam.data.lens = 36 / (2 * math.tan(math.radians(hfov_deg / 2)))
+    s.render.motion_blur_shutter = rng.uniform(0.06, 0.14)
+
+    scene_roll = rng.random()
+    if a.heldout:
+        scene_type = 3 if scene_roll < 0.55 else (2 if scene_roll < 0.80 else 0)
+    else:
+        scene_type = 3 if scene_roll < 0.50 else (2 if scene_roll < 0.76 else (0 if scene_roll < 0.91 else 1))
+
+    for obj in arena_arcc:
+        obj.hide_render = (scene_type != 0)
+        obj.hide_viewport = (scene_type != 0)
+    spooky_obj.hide_render = (scene_type != 1)
+    spooky_obj.hide_viewport = (scene_type != 1)
+
+    # Match RealSense D435/D455 640x480 manual exposure=30 (3 ms), gain=64
+    light_roll = rng.random()
+    if light_roll < 0.18:
+        regime = 'bright'
+        bg_strength = rng.uniform(0.24, 0.52)
+        s.view_settings.exposure = rng.uniform(-1.55, -0.95) if use_agx else rng.uniform(-1.90, -1.25)
+        main_energy = rng.uniform(90, 220)
+        fill_energy = rng.uniform(35, 95)
+    elif light_roll < 0.70:
+        regime = 'medium'
+        bg_strength = rng.uniform(0.11, 0.28)
+        s.view_settings.exposure = rng.uniform(-2.25, -1.55) if use_agx else rng.uniform(-2.50, -1.80)
+        main_energy = rng.uniform(42, 125)
+        fill_energy = rng.uniform(16, 52)
+    else:
+        regime = 'dim'
+        bg_strength = rng.uniform(0.08, 0.18)
+        s.view_settings.exposure = rng.uniform(-2.45, -1.75) if use_agx else rng.uniform(-2.60, -1.95)
+        main_energy = rng.uniform(28, 75)
+        fill_energy = rng.uniform(10, 32)
+
+    if scene_type == 3:
+        env.image = rng.choice(hdri_images)
+        env_map.inputs['Rotation'].default_value = (0.0, 0.0, rng.uniform(0.0, 2 * math.pi))
+        world_links.new(env.outputs['Color'], background.inputs['Color'])
+        cube('env-floor', (0, 0, -0.04), (26, 26, 0.08), rng.choice(floor_mats))
+    else:
+        sky_col = rng.choice([
+            (0.65, 0.65, 0.63), (0.55, 0.58, 0.64), (0.62, 0.55, 0.45),
+            (0.25, 0.25, 0.27), (0.14, 0.14, 0.16),
+        ])
+        background.inputs['Color'].default_value = (*sky_col, 1.0)
+    background.inputs['Strength'].default_value = bg_strength
+
+    if scene_type == 1:
+        cube('spooky-floor', (0, 0, -0.04), (14, 10, 0.08), rng.choice(floor_mats[:4]))
+    elif scene_type == 2:
+        fmat = rng.choice(floor_mats)
+        wmat = rng.choice(wall_mats)
+        cube('room-floor', (0, 0, -0.04), (22, 22, 0.08), fmat)
+        wall_dist = rng.uniform(4.5, 9.5)
+        cube('room-back-wall', (0, wall_dist, 2.2), (22, 0.2, 4.5), wmat)
+        cube('room-left-wall', (-rng.uniform(3.2, 7.5), 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
+        cube('room-right-wall', (rng.uniform(3.2, 7.5), 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
+        ceil_h = rng.uniform(3.2, 4.2)
+        for lx in (-1.6, 1.6):
+            cube(f'ceiling-lamp-{lx}', (lx, rng.uniform(-1.0, 2.5), ceil_h), (0.25, 1.6, 0.05), distractor_mats[-1])
+        for t_i in range(rng.randint(1, 3)):
+            tmat = arena_mats[rng.choice(('tape_red', 'tape_blue', 'tape_green'))]
+            cube(f'tape-{t_i}', (rng.uniform(-2.5, 2.5), rng.uniform(-2.5, 2.5), 0.002),
+                 (rng.uniform(0.5, 4.0), 0.06, 0.004), tmat, rotation=(0, 0, rng.uniform(-1.5, 1.5)))
+
+    grid = rng.choice((34, 40) if a.heldout else (16, 20, 24, 28, 32))
+    st_gain = rng.uniform(0.32, 0.85)
+    st_rough = rng.uniform(0.10, 0.78)
+    st_spec = rng.uniform(0.4, 0.95)
+    st_coat = rng.uniform(0.0, 0.75) if rng.random() < 0.55 else 0.0
+    for mat in face_mats.values():
+        bs = mat.node_tree.nodes.get('Principled BSDF')
+        bs.inputs['Specular IOR Level'].default_value = st_spec
+        bs.inputs['Coat Weight'].default_value = st_coat
+        for node in mat.node_tree.nodes:
+            if node.label == 'grid_scale':
+                node.inputs[3].default_value = grid
+            elif node.label == 'grid_inverse':
+                node.inputs[3].default_value = 1 / grid
+            elif node.label == 'sticker_gain':
+                node.inputs[2].default_value = (st_gain, st_gain, st_gain, 1.0)
+                bs.inputs['Roughness'].default_value = st_rough
+
+    for c_idx in range(2):
+        for bmat in bar_mats[c_idx]:
+            r_em = rng.random()
+            if (regime == 'bright' and r_em < 0.20) or r_em < 0.10:
+                em = rng.uniform(4.0, 14.0)
+            elif r_em < 0.50:
+                em = rng.uniform(55.0, 130.0)
+            else:
+                em = rng.uniform(18.0, 55.0)
+            bmat.node_tree.nodes.get('Principled BSDF').inputs['Emission Strength'].default_value = em
+
+    glare.threshold = rng.uniform(0.38, 1.35)
+    glare.mix = rng.uniform(-0.55, 0.25)
+    glare.size = rng.randint(5, 7)
+    s.render.image_settings.quality = rng.randint(55, 92)
+
+    overhead_tint = rng.choice(KELVIN_PALETTES)
+    fill_tint = rng.choice(KELVIN_PALETTES + [(1.0, 0.35, 0.25), (0.25, 0.4, 1.0)])
+    for loc, en, col, sz in (
+        ((rng.uniform(-1.8, 1.8), rng.uniform(-2.5, 1.8), rng.uniform(3.2, 5.8)), main_energy, overhead_tint, rng.uniform(2.5, 6.5)),
+        ((rng.uniform(-4.0, 4.0), rng.uniform(-2.0, 2.0), rng.uniform(2.0, 4.2)), fill_energy, fill_tint, 3.5),
+    ):
+        bpy.ops.object.light_add(type='AREA', location=loc)
+        light = bpy.context.object
+        light['dynamic'] = True
+        light.data.energy = en
+        light.data.color = col
+        light.data.size = sz
+
+    is_empty = (index % 5 != 0) if a.off_panels else (index % 12 == 0)
+
+    # Choose target distance, archetype, and camera height BEFORE setting camera orientation.
+    if is_empty:
+        cam_z = rng.uniform(0.22, 1.6)
+        target_d = rng.uniform(1.8, 4.5)
+        primary_kind = 'empty'
+        aim_z = 0.22
+    else:
+        d_roll = rng.random()
+        if a.hard:
+            target_d = rng.uniform(0.32, 0.90) if d_roll < 0.24 else (rng.uniform(0.90, 2.80) if d_roll < 0.56 else rng.uniform(2.80, 8.80))
+        else:
+            target_d = rng.uniform(0.32, 0.90) if d_roll < 0.30 else (rng.uniform(0.90, 2.80) if d_roll < 0.68 else rng.uniform(2.80, 7.20))
+
+        arch_roll = rng.random()
+        if 0.90 <= target_d < 2.2 and arch_roll < 0.20:
+            primary_kind = 'workbench'
+            bench_z = rng.uniform(0.55, 0.78)
+            aim_z = bench_z
+        elif arch_roll < 0.42:
+            primary_kind = 'aluminum'
+            aim_z = 0.22
+        elif arch_roll < 0.56 or (target_d < 0.75 and rng.random() < 0.35):
+            primary_kind = 'rig'
+            aim_z = rng.uniform(0.18, 0.55)
+        elif arch_roll < 0.78:
+            primary_kind = 'boxy'
+            aim_z = 0.22
+        else:
+            primary_kind = 'sentry'
+            aim_z = 0.20
+
+        vp_roll = rng.random()
+        if primary_kind == 'workbench':
+            cam_z = rng.uniform(aim_z - 0.04, aim_z + 0.55)
+        elif vp_roll < 0.18:
+            cam_z = rng.uniform(0.10, 0.18)
+            if primary_kind == 'rig':
+                aim_z = min(aim_z, 0.32)
+        elif vp_roll < 0.78 or target_d < 0.95:
+            cam_z = rng.uniform(max(0.18, aim_z - 0.12), min(0.58, max(0.32, target_d * 0.6)))
+        else:
+            hi_z = 3.10 if (a.hard and target_d > 4.2 and rng.random() < 0.45) else min(1.85, target_d * 0.75)
+            cam_z = rng.uniform(max(0.75, aim_z + 0.25), max(0.85, hi_z))
+
+    cam_yaw_deg = rng.uniform(-16.0, 16.0) if scene_type in (0, 1) else rng.uniform(-24.0, 24.0)
+    cam_roll_deg = rng.uniform(-14.0, 14.0) if rng.random() < 0.25 else rng.uniform(-4.0, 4.0)
+    if scene_type == 0:
+        cam_base_loc = Vector((rng.uniform(-0.4, 0.4), rng.uniform(-2.4, -1.6), cam_z))
+    else:
+        cam_base_loc = Vector((rng.uniform(-0.35, 0.35), -3.8, cam_z))
+
+    # Flat forward/right from cam_yaw_deg (+Y is yaw=0)
+    yaw_rad = math.radians(cam_yaw_deg)
+    flat_fwd = Vector((-math.sin(yaw_rad), math.cos(yaw_rad), 0.0)).normalized()
+    flat_right = Vector((flat_fwd.y, -flat_fwd.x, 0.0)).normalized()
+
+    # Ensure arena geometry does not immediately block the camera-to-target ray
+    if scene_type in (0, 1):
+        bpy.context.view_layer.update()
+        dg_check = bpy.context.evaluated_depsgraph_get()
+        look_pt = cam_base_loc + flat_fwd * target_d
+        look_pt.z = aim_z
+        ray_v = look_pt - cam_base_loc
+        hit, _, _, _, _, _ = s.ray_cast(dg_check, cam_base_loc, ray_v.normalized(), distance=max(0.5, ray_v.length - 0.1))
+        if hit:
+            for obj in arena_arcc:
+                obj.hide_render = True
+                obj.hide_viewport = True
+            spooky_obj.hide_render = True
+            spooky_obj.hide_viewport = True
+            scene_type = 3
+            env.image = rng.choice(hdri_images)
+            env_map.inputs['Rotation'].default_value = (0.0, 0.0, rng.uniform(0.0, 2 * math.pi))
+            world_links.new(env.outputs['Color'], background.inputs['Color'])
+            cube('env-floor', (0, 0, -0.04), (26, 26, 0.08), rng.choice(floor_mats))
+
+    # Aim camera squarely at target_aim_pt with small jitter + roll
+    target_aim_pt = cam_base_loc + flat_fwd * target_d
+    target_aim_pt.z = aim_z
+    jitter_pt = target_aim_pt + flat_right * rng.uniform(-0.04 * target_d, 0.04 * target_d) + Vector((0, 0, rng.uniform(-0.03 * target_d, 0.03 * target_d)))
+    aim_quat = (jitter_pt - cam_base_loc).to_track_quat('-Z', 'Y')
+    roll_quat = Matrix.Rotation(math.radians(cam_roll_deg), 3, 'Z').to_quaternion()
+    base_euler = (aim_quat @ roll_quat).to_euler('XYZ')
+
+    use_mb = rng.random() < 0.22
+    if use_mb:
+        s.render.use_motion_blur = True
+        d_yaw = rng.uniform(-0.020, 0.020)
+        d_pitch = rng.uniform(-0.012, 0.012)
+        for frame, offset in ((0, -1), (1, 0), (2, 1)):
+            cam.location = cam_base_loc
+            cam.rotation_euler = Euler((base_euler.x + offset * d_pitch, base_euler.y, base_euler.z + offset * d_yaw), 'XYZ')
+            cam.keyframe_insert(data_path='rotation_euler', frame=frame)
+    else:
+        s.render.use_motion_blur = False
+        cam.location = cam_base_loc
+        cam.rotation_euler = base_euler
+    s.frame_set(1)
+    bpy.context.view_layer.update()
+
+    cam_fwd = (cam.matrix_world.to_quaternion() @ Vector((0, 0, -1))).normalized()
+    cam_right = (cam.matrix_world.to_quaternion() @ Vector((1, 0, 0))).normalized()
+    cam_up = (cam.matrix_world.to_quaternion() @ Vector((0, 1, 0))).normalized()
+
+    if scene_type in (2, 3) and (is_empty or rng.random() < (0.65 if a.hard else 0.45)):
+        add_indoor_clutter(cam_base_loc, flat_fwd, flat_right, rng, min_d=max(2.6, target_d + 0.9), max_d=8.0, count=rng.randint(2, 5))
+
+    pending = []
+
+    if is_empty or rng.random() < (0.45 if a.hard else 0.30):
+        n_dist = rng.randint(2, 4) if is_empty else rng.randint(1, 2)
+        for d_i in range(n_dist):
+            dd = rng.uniform(1.4, 4.6) if is_empty else rng.uniform(max(1.5, target_d + 0.6), 5.5)
+            du = rng.uniform(-0.34, 0.34) * dd
+            px = cam_base_loc.x + flat_fwd.x * dd + flat_right.x * du
+            py = cam_base_loc.y + flat_fwd.y * dd + flat_right.y * du
+            pz = rng.uniform(0.02, 0.30)
+            yaw_d = rng.uniform(-math.pi, math.pi)
+            cube(f'dist-post-{d_i}', (px, py, pz * 0.5 + 0.08), (rng.uniform(0.16, 0.38), 0.14, pz + 0.16),
+                 rng.choice(chassis_mats), rotation=(0, 0, yaw_d))
+            cube(f'glow-dist-{d_i}', (px, py, pz + 0.06), (rng.uniform(0.08, 0.24), 0.15, rng.uniform(0.010, 0.032)),
+                 rng.choice(distractor_mats), rotation=(0, 0, yaw_d))
+        if is_empty and rng.random() < (0.98 if a.off_panels else 0.88):
+            ud = rng.uniform(0.55, 3.8) if a.off_panels else rng.uniform(0.75, 4.0)
+            ux = rng.uniform(-0.22, 0.22) * ud
+            upos = (cam_base_loc.x + flat_fwd.x * ud + flat_right.x * ux,
+                    cam_base_loc.y + flat_fwd.y * ud + flat_right.y * ux, 0.0)
+            u_col = rng.randrange(2)
+            u_id = rng.randrange(4)
+            u_bmat = unlit_bar_mat
+            r_arch = rng.random()
+            if r_arch < 0.36:
+                u_robot, u_l, u_w, u_zp = build_aluminum_robot(upos, rng.uniform(-math.pi, math.pi), 0.0, u_col, rng, lit=False)
+                for m_loc, m_rot in (
+                    ((u_l * 0.5 + 0.055, 0, u_zp), (0, -0.18, 0)),
+                    ((-(u_l * 0.5 + 0.055), 0, u_zp), (0, -0.18, math.pi)),
+                    ((0, u_w * 0.5 + 0.055, u_zp), (0, -0.18, math.pi / 2)),
+                    ((0, -(u_w * 0.5 + 0.055), u_zp), (0, -0.18, -math.pi / 2)),
+                ):
+                    attach_panel(u_robot, m_loc, m_rot, u_col * 4 + u_id, u_col, u_id, False, False, False, u_bmat, frame_mats[0], lit=False)
+            elif r_arch < 0.72:
+                u_robot = build_sentry_robot(upos, rng.uniform(-math.pi, math.pi), 0.0, u_col, rng, lit=False)
+                for i in range(4):
+                    xyz, rpy = joints[f'armor_{i}link']
+                    attach_panel(u_robot, xyz, rpy, u_col * 4 + u_id, u_col, u_id, False, False, False, u_bmat, frame_mats[0], lit=False)
+            else:
+                u_robot, u_l, u_w, u_zp = build_boxy_robot(upos, rng.uniform(-math.pi, math.pi), 0.0, u_col, rng, lit=False)
+                attach_panel(u_robot, (u_l * 0.5 + 0.055, 0, u_zp), (0, -0.2, 0), u_col * 4 + u_id, u_col, u_id, False, False, False, u_bmat, frame_mats[0], lit=False)
+
+    if not is_empty and rng.random() < (0.45 if a.hard else 0.25):
+        glare_loc = cam_base_loc + cam_fwd * rng.uniform(0.5, 2.0) + cam_right * rng.uniform(-1.5, 1.5) + Vector((0, 0, rng.uniform(0.8, 2.2)))
+        bpy.ops.object.light_add(type='POINT', location=glare_loc)
+        glight = bpy.context.object
+        glight['dynamic'] = True
+        glight.data.energy = rng.uniform(80, 260)
+        glight.data.shadow_soft_size = rng.uniform(0.05, 0.25)
+        glight.data.color = rng.choice(KELVIN_PALETTES)
+
+    if not is_empty and (a.off_panels or rng.random() < 0.35):
+        od = rng.uniform(max(0.85, target_d * 0.9), min(4.8, target_d + 1.4))
+        ou = rng.choice((-1.0, 1.0)) * rng.uniform(0.24, 0.38) * od
+        opos = (cam_base_loc.x + flat_fwd.x * od + flat_right.x * ou,
+                cam_base_loc.y + flat_fwd.y * od + flat_right.y * ou, 0.0)
+        ocol = rng.randrange(2)
+        oid = rng.randrange(4)
+        o_arch = rng.random()
+        if o_arch < 0.35:
+            orob, ol, ow, oz = build_aluminum_robot(opos, rng.uniform(-math.pi, math.pi), 0.0, ocol, rng, lit=False)
+            for m_loc, m_rot in (
+                ((ol * 0.5 + 0.055, 0, oz), (0, -0.18, 0)),
+                ((-(ol * 0.5 + 0.055), 0, oz), (0, -0.18, math.pi)),
+                ((0, ow * 0.5 + 0.055, oz), (0, -0.18, math.pi / 2)),
+                ((0, -(ow * 0.5 + 0.055), oz), (0, -0.18, -math.pi / 2)),
+            ):
+                attach_panel(orob, m_loc, m_rot, ocol * 4 + oid, ocol, oid, False, False, False, unlit_bar_mat, frame_mats[0], lit=False)
+        elif o_arch < 0.72:
+            orob = build_sentry_robot(opos, rng.uniform(-math.pi, math.pi), 0.0, ocol, rng, lit=False)
+            for oi in range(4):
+                xyz, rpy = joints[f'armor_{oi}link']
+                attach_panel(orob, xyz, rpy, ocol * 4 + oid, ocol, oid, False, False, False, unlit_bar_mat, frame_mats[0], lit=False)
+        else:
+            orob, ol, ow, oz = build_boxy_robot(opos, rng.uniform(-math.pi, math.pi), 0.0, ocol, rng, lit=False)
+            attach_panel(orob, (ol * 0.5 + 0.055, 0, oz), (0, -0.2, 0), ocol * 4 + oid, ocol, oid, False, False, False, unlit_bar_mat, frame_mats[0], lit=False)
+
+    if not is_empty:
+        count = rng.choices((1, 2), (6, 4))[0] if target_d < 1.25 else rng.choices((1, 2, 3), (3, 5, 2))[0]
+        first_panel_pos = None
+        primary_actor = None
+        for j in range(count):
+            cls = ((instance_index // 2) % 4) + 4 * (instance_index % 2)
+            instance_index += 1
+            color, identity = divmod(cls, 4)
+            d_j = target_d if j == 0 else rng.uniform(max(1.0, target_d * 0.85), min(7.0, target_d * 1.7 + 1.0))
+            if j == 0:
+                u_off = rng.uniform(-0.14, 0.14) if d_j < 1.0 else rng.uniform(-0.24, 0.24)
+                kind_j = primary_kind
+                lit_j = True
+            else:
+                u_off = (-0.26 if j == 1 else 0.26) + rng.uniform(-0.08, 0.08)
+                kind_j = rng.choice(('aluminum', 'boxy', 'sentry'))
+                lit_j = rng.random() >= (0.45 if a.off_panels else 0.30)
+            blank = False
+            matrix = True if a.faces == 'matrix' else (False if a.faces == 'sticker' else rng.random() < 0.26)
+            use_large = a.allow_wide and (cls in (0, 4)) and (rng.random() < 0.55)
+
+            if kind_j == 'workbench':
+                bench_h = aim_z
+                world_pos = cam_base_loc + flat_fwd * d_j + flat_right * (u_off * d_j)
+                world_pos.z = bench_h
+                to_cam = (cam_base_loc - world_pos).normalized()
+                base_yaw = math.atan2(to_cam.y, to_cam.x) + rng.uniform(-0.45, 0.45)
+                bench = empty('workbench-rig', location=(world_pos.x, world_pos.y, 0.0))
+                tw, tl = 0.52, 0.85
+                cube('bench-top', (0, 0, bench_h - 0.10), (tw, tl, 0.04), prop_mats['wood_desk'], bench, rotation=(0, 0, base_yaw))
+                for sx in (-tw * 0.42, tw * 0.42):
+                    for sy in (-tl * 0.42, tl * 0.42):
+                        lx = sx * math.cos(base_yaw) - sy * math.sin(base_yaw)
+                        ly = sx * math.sin(base_yaw) + sy * math.cos(base_yaw)
+                        cube('bench-leg', (lx, ly, (bench_h - 0.10) / 2), (0.04, 0.04, bench_h - 0.10), prop_mats['metal_rack'], bench)
+                rig = empty('rig-mount', bench, location=(0, 0, bench_h), rotation=(rng.uniform(-0.18, 0.18), rng.uniform(-0.28, 0.28), base_yaw))
+                cube('rig-clamp', (-0.06, 0, -0.05), (0.09, 0.08, 0.16), chassis_mats[2], rig)
+                cube('bench-wire', (0.05, rng.uniform(-0.28, 0.28), -0.075), (0.35, 0.014, 0.014),
+                     rng.choice([prop_mats['wire_red'], prop_mats['wire_blue'], prop_mats['wire_yellow']]), bench, rotation=(0, 0, rng.uniform(-1, 1)))
+                bmat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit_j else unlit_bar_mat
+                fmat = rng.choice(frame_mats)
+                panel, sp, ln, lg = attach_panel(rig, (0, 0, 0), (0, 0, 0), cls, color, identity, use_large, matrix, blank, bmat, fmat, lit=lit_j)
+                pending.append((bench, cls, color, identity, matrix, lit_j, panel, sp, ln, lg))
+                if primary_actor is None:
+                    primary_actor = bench
+                if first_panel_pos is None:
+                    first_panel_pos = world_pos
+            elif kind_j == 'rig':
+                world_pos = cam_base_loc + flat_fwd * d_j + flat_right * (u_off * d_j)
+                world_pos.z = aim_z
+                rig = empty('rig', location=world_pos)
+                to_cam = (cam_base_loc - world_pos).normalized()
+                base_yaw = math.atan2(to_cam.y, to_cam.x) + rng.uniform(-0.55, 0.55)
+                rig.rotation_euler = (rng.uniform(-0.18, 0.18), rng.uniform(-0.28, 0.28), base_yaw)
+                cube('rig-bracket', (-0.06, 0, -0.02), (0.10, 0.08, 0.18), rng.choice(chassis_mats), rig)
+                bmat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit_j else unlit_bar_mat
+                fmat = rng.choice(frame_mats)
+                panel, sp, ln, lg = attach_panel(rig, (0, 0, 0), (0, 0, 0), cls, color, identity, use_large, matrix, blank, bmat, fmat, lit=lit_j)
+                pending.append((rig, cls, color, identity, matrix, lit_j, panel, sp, ln, lg))
+                if primary_actor is None:
+                    primary_actor = rig
+                if first_panel_pos is None:
+                    first_panel_pos = world_pos
+            elif kind_j == 'aluminum':
+                world_pos = Vector((cam_base_loc.x + flat_fwd.x * d_j + flat_right.x * (u_off * d_j),
+                                    cam_base_loc.y + flat_fwd.y * d_j + flat_right.y * (u_off * d_j), 0.0))
+                to_cam = Vector((cam_base_loc.x - world_pos.x, cam_base_loc.y - world_pos.y, 0)).normalized()
+                yaw = math.atan2(to_cam.y, to_cam.x) + rng.uniform(-math.pi, math.pi)
+                spin = rng.uniform(-0.08, 0.08)
+                robot, w_l, w_w, z_p = build_aluminum_robot(world_pos, yaw, spin, color, rng, lit=lit_j)
+                tilt = rng.uniform(-0.26, -0.08)
+                bmat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit_j else unlit_bar_mat
+                fmat = rng.choice(frame_mats)
+                mounts = [
+                    ((w_l * 0.5 + 0.055, 0, z_p), (0, tilt, 0)),
+                    ((-(w_l * 0.5 + 0.055), 0, z_p), (0, tilt, math.pi)),
+                    ((0, w_w * 0.5 + 0.055, z_p), (0, tilt, math.pi / 2)),
+                    ((0, -(w_w * 0.5 + 0.055), z_p), (0, tilt, -math.pi / 2)),
+                ]
+                for m_loc, m_rot in mounts:
+                    cube('alu-arm', (m_loc[0] * 0.85, m_loc[1] * 0.85, z_p - 0.01), (0.06, 0.05, 0.03), chassis_mats[2], robot)
+                    panel, sp, ln, lg = attach_panel(robot, m_loc, m_rot, cls, color, identity, use_large, matrix, blank, bmat, fmat, lit=lit_j)
+                    pending.append((robot, cls, color, identity, matrix, lit_j, panel, sp, ln, lg))
+                if primary_actor is None:
+                    primary_actor = robot
+                if first_panel_pos is None:
+                    first_panel_pos = world_pos + Vector((0, 0, z_p))
+            elif kind_j == 'boxy':
+                world_pos = Vector((cam_base_loc.x + flat_fwd.x * d_j + flat_right.x * (u_off * d_j),
+                                    cam_base_loc.y + flat_fwd.y * d_j + flat_right.y * (u_off * d_j), 0.0))
+                to_cam = Vector((cam_base_loc.x - world_pos.x, cam_base_loc.y - world_pos.y, 0)).normalized()
+                yaw = math.atan2(to_cam.y, to_cam.x) + rng.uniform(-math.pi, math.pi)
+                spin = rng.uniform(-0.10, 0.10)
+                robot, w_l, w_w, z_p = build_boxy_robot(world_pos, yaw, spin, color, rng, lit=lit_j)
+                tilt = rng.uniform(-0.28, -0.10)
+                bmat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit_j else unlit_bar_mat
+                fmat = rng.choice(frame_mats)
+                mounts = [
+                    ((w_l * 0.5 + 0.060, 0, z_p), (0, tilt, 0)),
+                    ((-(w_l * 0.5 + 0.060), 0, z_p), (0, tilt, math.pi)),
+                    ((0, w_w * 0.5 + 0.060, z_p), (0, tilt, math.pi / 2)),
+                    ((0, -(w_w * 0.5 + 0.060), z_p), (0, tilt, -math.pi / 2)),
+                ]
+                for m_loc, m_rot in mounts:
+                    cube('armor-arm', (m_loc[0] * 0.85, m_loc[1] * 0.85, z_p - 0.01), (0.08, 0.06, 0.04), chassis_mats[0], robot)
+                    panel, sp, ln, lg = attach_panel(robot, m_loc, m_rot, cls, color, identity, use_large, matrix, blank, bmat, fmat, lit=lit_j)
+                    pending.append((robot, cls, color, identity, matrix, lit_j, panel, sp, ln, lg))
+                if primary_actor is None:
+                    primary_actor = robot
+                if first_panel_pos is None:
+                    first_panel_pos = world_pos + Vector((0, 0, z_p))
+            else:
+                world_pos = Vector((cam_base_loc.x + flat_fwd.x * d_j + flat_right.x * (u_off * d_j),
+                                    cam_base_loc.y + flat_fwd.y * d_j + flat_right.y * (u_off * d_j), 0.0))
+                yaw = rng.uniform(-math.pi, math.pi)
+                spin = rng.uniform(-0.12, 0.12)
+                robot = build_sentry_robot(world_pos, yaw, spin, color, rng, lit=lit_j)
+                bmat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit_j else unlit_bar_mat
+                fmat = rng.choice(frame_mats)
+                for i in range(4):
+                    xyz, rpy = joints[f'armor_{i}link']
+                    panel, sp, ln, lg = attach_panel(robot, xyz, rpy, cls, color, identity, use_large, matrix, blank, bmat, fmat, lit=lit_j)
+                    pending.append((robot, cls, color, identity, matrix, lit_j, panel, sp, ln, lg))
+                if primary_actor is None:
+                    primary_actor = robot
+                if first_panel_pos is None:
+                    first_panel_pos = world_pos + Vector((0, 0, 0.22))
+
+        # Grounded narrow partial-occlusion pole only when target is >= 1.3m away
+        if first_panel_pos is not None and target_d >= 1.3 and rng.random() < (0.32 if a.hard else 0.18):
+            to_p = first_panel_pos - cam_base_loc
+            t_occ = rng.uniform(0.55, 0.82)
+            occ_pos = cam_base_loc + to_p * t_occ + cam_right * (rng.choice((-1.0, 1.0)) * rng.uniform(0.035, 0.075))
+            pole_w = rng.uniform(0.022, 0.038)
+            cube('occluder-pole', (occ_pos.x, occ_pos.y, 0.55), (pole_w, pole_w, 1.1),
+                 rng.choice(chassis_mats + [prop_mats['metal_rack']]), rotation=(0, 0, rng.uniform(-0.3, 0.3)))
+
+        # High overhead shadow gobo outside camera frustum (casts partial shadow across panel without floating in view!)
+        if first_panel_pos is not None and rng.random() < 0.22:
+            sh_pos = first_panel_pos + Vector((rng.uniform(-0.2, 0.2), rng.uniform(-0.2, 0.2), rng.uniform(2.6, 3.6)))
+            cube('shadow-gobo', (sh_pos.x, sh_pos.y, sh_pos.z), (1.1, 0.7, 0.05), chassis_mats[0],
+                 rotation=(0, rng.uniform(-0.3, 0.3), rng.uniform(-1, 1)))
+
+    labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
+
+    # Guard: pull back if non-empty frame clips or hides primary panel; then prune any clipped secondary actor cleanly
+    if not is_empty and (len(labels) == 0 or clipped_actors) and first_panel_pos is not None:
+        for pull in (0.45, 0.95, 1.55):
+            new_loc = cam_base_loc - flat_fwd * pull
+            aim_q = (first_panel_pos - new_loc).to_track_quat('-Z', 'Y')
+            new_eul = (aim_q @ Matrix.Rotation(math.radians(cam_roll_deg), 3, 'Z').to_quaternion()).to_euler('XYZ')
+            if use_mb:
+                for frame, offset in ((0, -1), (1, 0), (2, 1)):
+                    cam.location = new_loc
+                    cam.rotation_euler = Euler((new_eul.x + offset * d_pitch, new_eul.y, new_eul.z + offset * d_yaw), 'XYZ')
+                    cam.keyframe_insert(data_path='location', frame=frame)
+                    cam.keyframe_insert(data_path='rotation_euler', frame=frame)
+            else:
+                cam.location = new_loc
+                cam.rotation_euler = new_eul
+            s.frame_set(1)
+            labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
+            if len(labels) > 0 and not clipped_actors:
+                break
+        if clipped_actors and len(labels) > 0:
+            for actor in set(clipped_actors):
+                if actor is not None and actor is not primary_actor:
+                    delete_subtree(actor)
+            labels, truth, clipped_actors = evaluate_pending(pending, img_w, img_h)
+
+    stem = f'{index:06d}'
+    (a.output / 'labels' / f'{stem}.txt').write_text('\n'.join(labels) + '\n' if labels else '')
+    (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(dict(width=img_w, height=img_h, hfov_degrees=round(hfov_deg, 3), panels=truth), indent=2) + '\n')
+    s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
+    bpy.ops.render.render(write_still=True)
