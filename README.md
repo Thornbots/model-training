@@ -1,24 +1,20 @@
 # model-training
 
-# *WARNING*
-*YOU MUST INSTALL GIT-LFS before cloning*
+## Clone
 
-then clone by 
 ```bash
-git clone --recurse-submodules https://github.com/Thornbots/model-training.git
+git clone https://github.com/Thornbots/model-training && cd model-training
+git submodule update --init runs     # only if you need our trained models; the repo is private
 ```
 
+`runs` is [trained-models](https://github.com/Thornbots/trained-models). It comes without the model files, so you don't
+download all of them. Its README shows how to get one model, and how to add and release a new one. You need
+[Git LFS](https://git-lfs.com) for that.
 
-## Git submodules are hard, example of updating them below:
-``` bash
-cd runs
-git add .
-git commit -m "yolo11s v1 - mAP50 0.91"
-git push
-cd ..
-git add runs          # updates the submodule pointer (commit hash) in the main repo
-git commit -m "update models to v1"
-git push
+After adding a model there, point this repo at it:
+
+```bash
+git -C runs pull origin main && git add runs && git commit -m "Update the trained models link"
 ```
 
 ## Setup and usage (YOLO26)
