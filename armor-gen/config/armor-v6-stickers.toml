@@ -1,5 +1,5 @@
-# Pre-2027 armor panels (printed number between two light bars) in armor_v5.toml's scenes and light.
-base = "armor_v5.toml"
+# Pre-2027 armor panels (printed number between two light bars) in armor-v5-led.toml's scenes and light.
+base = "armor-v5-led.toml"
 remove = ["geometry.led_panel", "face_sets.led", "render.face_mix"]
 
 [geometry]

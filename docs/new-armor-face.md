@@ -43,7 +43,7 @@ Use [armor-gen](../armor-gen/README.md#new-face-drop-in-pngs-and-update-the-toml
 drop one PNG per class into `armor-gen/faces/dot_matrix/`, set the face set's
 `style` and `emission_strength` from the measurements, and point
 `render.face_mix` at it. If the panel or bar dimensions changed, update
-`[geometry]` in `armor-gen/config/armor.toml` and `armor_geometry.yaml`
+`[geometry]` in `armor-gen/config/armor-v4-stickers.toml` and `armor_geometry.yaml`
 together. Compare rendered and real crops of the same plate size and keep the
 digit-to-background contrast in the real range; v3's sticker renders had about
 0.4× the real contrast at 15–40 px. Every rendered split passes the 0.5 px

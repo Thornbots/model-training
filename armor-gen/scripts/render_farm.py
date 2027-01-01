@@ -341,7 +341,7 @@ def main():
     p.add_argument('--root', type=Path, required=True)
     p.add_argument('--hosts', type=Path, required=True)
     p.add_argument('--checker', default=str(HERE.parent / 'target/release/armor-gen'))
-    p.add_argument('--config', default=str(HERE.parent / 'config/armor_v5.toml'))
+    p.add_argument('--config', default=str(HERE.parent / 'config/armor-v5-led.toml'))
     p.add_argument('--push', nargs='*', default=[], help='machines that get a copy of data/')
     p.add_argument('--chunk', type=int, default=100)
     p.add_argument('--target', type=int, default=34500, help='image milestone shown as the total')

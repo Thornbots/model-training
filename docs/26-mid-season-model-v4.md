@@ -25,7 +25,7 @@ robot's `armor_geometry.yaml`), and the v8 sensor model.
 
 The gate is the held-out synthetic `gate` split, because the dot-matrix face
 will have no real dataset. Its difficulty settings are fixed in
-`armor-gen/config/armor.toml` (profile `gate`) and must stay the same for later
+`armor-gen/config/armor-v4-stickers.toml` (profile `gate`) and must stay the same for later
 faces. Every model is letterboxed to its own input size. A candidate passes if
 its box recall at conf 0.25 is higher than v3's, with box precision and class
 accuracy on matched boxes each at least v3's. The real

@@ -10,7 +10,7 @@ ported from v8 (`blender/render_armor.py`).
 | Path | Role |
 | --- | --- |
 | `src/` | Rust CLI: config, panel meshes (glTF), keypoints, manifest, Blender jobs, label check |
-| `config/armor.toml` | Geometry, 8-class contract, face sets, mounts, render profiles, splits |
+| `config/armor-v4-stickers.toml` | Geometry, 8-class contract, face sets, mounts, render profiles, splits |
 | `blender/render_armor.py` | Blender scene script driven by `manifest.json` |
 | `scripts/sensor_noise.py` | RealSense sensor model applied after rendering (v8) |
 | `scripts/build_splits.py` | Scene-grouped 12,000 / 1,500 / 1,500 + gate split lists and `v4.yaml` |
@@ -18,8 +18,8 @@ ported from v8 (`blender/render_armor.py`).
 | `scripts/eval_gate.py`, `scripts/eval_real_val.py` | Synthetic gate/test and real-set evaluation |
 | `scripts/overlay.py` | Label overlays for spot checks |
 | `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
-| `config/armor_v5.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
-| `config/armor_old.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor_v5.toml`: see [Old panels](#old-panels-beside-led-ones) |
+| `config/armor-v5-led.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
+| `config/armor-v6-stickers.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor-v5-led.toml`: see [Old panels](#old-panels-beside-led-ones) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
 | `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
 | `realtest/` | Builds the real test frames from RoboMaster's official clips |
@@ -82,7 +82,7 @@ label out of TL/TR/BR/BL panel order, any panel kind no class shows, or any blan
 One model can read both kinds if both are labelled with the same panel size,
 since the robot's PnP takes one.
 
-- `config/armor_old.toml` starts from `armor_v5.toml` (`base`), drops the LED
+- `config/armor-v6-stickers.toml` starts from `armor-v5-led.toml` (`base`), drops the LED
   parts (`remove`) and adds the old panel. Class ids match: the old 2 shares its
   slot with the LED 4, the old sentry with the LED 7.
 - The lit part of each bar is centred on ±65.5 mm and 55 mm long. In the CAD it
@@ -130,7 +130,7 @@ Models are gated on a held-out synthetic test set, never trained on, because
 the dot-matrix face has no real dataset. The real set is reported for
 information only.
 
-- **Set:** split `gate`, profile `gate` in `config/armor.toml`: 1,500 images
+- **Set:** split `gate`, profile `gate` in `config/armor-v4-stickers.toml`: 1,500 images
   (seed 4107), held-out HDRIs (`hdri_v5/val`) and held-out scene mix, `hard`
   on, and harder than training: target distance 0.6–9.5 m with 60% beyond 4 m,
   rig yaw jitter ±1.10 rad and pitch ±0.40 rad, motion blur on 50% of frames at
