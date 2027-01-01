@@ -34,9 +34,10 @@ def crops(folder):
                            track=(str(folder), rec.get('sequence'), r['id'], p['side']), frame=rec.get('frame'))
 
 
-def shape(crop):
-    """The crop without its brightness and colour, as unit vectors for five small shifts."""
-    g, out = crop.max(2), []
+def shape(crop, sticker):
+    """The panel's number without its brightness and colour, as unit vectors for five small shifts."""
+    # A sticker's white print shows in the darkest channel; its bars, at both sides, would drown it.
+    g, out = (crop.min(2)[:, 5:-5] if sticker else crop.max(2)), []
     for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         w = np.roll(g, (dy, dx), (0, 1))[2:-2, 2:-2].ravel()
         w = w - w.mean()
@@ -56,7 +57,8 @@ def glow(crop):
 def main():
     if sys.argv[1] == 'learn':
         items = [c for d in sys.argv[3:] for c in crops(d)]
-        np.savez_compressed(sys.argv[2], shape=np.array([shape(c['crop'])[0] for c in items]), number=np.array([c['number'] for c in items]),
+        sticker = any(c['number'] in ('2', 'sentry') for c in items)
+        np.savez_compressed(sys.argv[2], shape=np.array([shape(c['crop'], sticker)[0] for c in items]), sticker=sticker, number=np.array([c['number'] for c in items]),
                             scene=np.array([str(c['track'][:2]) + (c['where'].split(' ')[0] if c['track'][1] is None else '') for c in items]))
         print('library of', len(items), dict(Counter(c['number'] for c in items)))
         return 0
@@ -68,7 +70,7 @@ def main():
                 films[c['track']][c['frame']] = c['crop']
             own = str(c['track'][:2])
             use = np.char.find(lib['scene'], own) < 0  # never a panel of the same scene
-            like = (lib['shape'][use] @ shape(c['crop']).T).max(1)
+            like = (lib['shape'][use] @ shape(c['crop'], bool(lib['sticker'])).T).max(1)
             best = {n: float(np.sort(like[lib['number'][use] == n])[-3:].mean()) for n in np.unique(lib['number'])}
             seen = max(best, key=best.get)
             gap = best[seen] - best.get(c['number'], -1)

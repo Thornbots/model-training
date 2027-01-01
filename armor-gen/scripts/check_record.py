@@ -33,6 +33,9 @@ def body_corners(robot):
     return pts @ t[:3, :3].T + t[:3, 3]
 
 
+GAPS = []  # depth in the picture minus the panel's true distance along the optical axis, in metres
+
+
 def check(rec, labels, before, mask, depth):
     """Faults of one record as (kind, text)."""
     bad = []
@@ -87,6 +90,18 @@ def check(rec, labels, before, mask, depth):
             mid = (np.linalg.inv(np.array(rec['camera']['T_world_cam'])) @ np.r_[st[:3], 1])[2]
             if not mid - 0.55 < near < mid + 0.35:
                 bad.append(('depth', f'robot {r["id"]}: {near:.2f} m, centre at {mid:.2f}'))
+    if depth is not None:
+        cam = np.linalg.inv(np.array(rec['camera']['T_world_cam']))
+        for r in rec['robots']:
+            for p in r['panels']:
+                if not p['labelled'] or (p['visible_share'] or 0) < 0.97 or abs(p['turn']) > 1.0 or p['box_width'] < 24:
+                    continue
+                mid = cam @ np.array(r['T_world_robot']) @ np.r_[np.mean(p['corners_robot'], 0), 1]
+                x, y = np.mean(p['corners_px'], 0) / 2
+                seen = np.median(depth[round(y) - 1:round(y) + 2, round(x) - 1:round(x) + 2]) / 1000
+                if abs(seen - mid[2]) > 0.03:
+                    bad.append(('panel depth', f'robot {r["id"]} {p["side"]}: {seen:.3f} m, true {mid[2]:.3f}'))
+                GAPS.append(seen - mid[2])
     robots = sum(int(q[0]) < 8 for q in labels)
     if robots != sum(p['labelled'] for r in rec['robots'] for p in r['panels']):
         bad.append(('label', f'{robots} robot labels'))
@@ -137,6 +152,8 @@ def main():
             labels = [list(map(float, x.split())) for x in (chunk / 'labels' / f'{path.stem}.txt').read_text().splitlines()]
             maps = [cv2.imread(str(chunk / d / f'{path.stem}.png'), cv2.IMREAD_UNCHANGED) for d in ('mask', 'depth') if (chunk / d / f'{path.stem}.png').exists()]
             mask, depth = maps[0] if maps else None, maps[1] if len(maps) > 1 else None
+            if mask is not None and depth is None:
+                kinds['no depth'] += 1
             same = before is not None and 'sequence' in rec and before.get('sequence') == rec['sequence']
             for kind, text in check(rec, labels, before if same else None, mask, depth):
                 kinds[kind] += 1
@@ -145,6 +162,8 @@ def main():
             before, n, robots = rec, n + 1, robots + len(rec['robots'])
             shown.append((chunk, path.stem, rec, mask))
     print(f'{n} records, {robots} robots, faults: {dict(kinds) or "none"}')
+    if GAPS:
+        print(f'depth at {len(GAPS)} panels: off by {np.mean(GAPS) * 1000:.1f} mm on average, {np.percentile(np.abs(GAPS), 99) * 1000:.1f} mm at most in 99%')
     if a.sheet:
         pick = shown[:a.pick] if a.first else random.Random(0).sample(shown, min(a.pick, len(shown)))
         tiles = []

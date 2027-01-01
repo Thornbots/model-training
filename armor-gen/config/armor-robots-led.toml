@@ -18,32 +18,32 @@ depth = 1.0
 bright = true
 robots = ["known"]
 sequence = 16
-depth = 0.25
+depth = 1.0
 [profiles.seq_dim]
 robots = ["known"]
 sequence = 16
-depth = 0.25
+depth = 1.0
 [profiles.mid]
 bright = true
 robots = ["known"]
 sequence = 60
-depth = 0.25
+depth = 1.0
 [profiles.long]
 bright = true
 robots = ["known"]
 sequence = 240
-depth = 0.25
+depth = 1.0
 [profiles.still]
 bright = true
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
-depth = 0.25
+depth = 1.0
 [profiles.still_dim]
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
-depth = 0.25
+depth = 1.0
 [profiles.check_known]
 hdri = "heldout"
 heldout = true
@@ -51,14 +51,14 @@ bright = true
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
-depth = 0.5
+depth = 1.0
 [profiles.check_known_dim]
 hdri = "heldout"
 heldout = true
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
-depth = 0.5
+depth = 1.0
 [profiles.check_new]
 hdri = "heldout"
 heldout = true
@@ -66,14 +66,14 @@ bright = true
 robots = ["new"]
 sequence = 1
 frame_s = 0.5
-depth = 0.5
+depth = 1.0
 [profiles.check_new_dim]
 hdri = "heldout"
 heldout = true
 robots = ["new"]
 sequence = 1
 frame_s = 0.5
-depth = 0.5
+depth = 1.0
 [profiles.clip_known]
 hdri = "heldout"
 heldout = true

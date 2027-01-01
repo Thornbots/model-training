@@ -118,7 +118,8 @@ never trained on.
 - Wheels roll without slipping (`motion.Roll`); the crawler's belt and the rollers of omni and mecanum wheels do not turn.
 - In sequences a quarter of the first robots have panels 0.4-0.7 m away and another quarter are within 2.4 m, nearly all spinning; held-out ones over 120 pictures keep an even spread of 0.85-8 m.
 - `record/<n>.json` holds the camera, every robot and all four of its panels, hidden or not: pose, speed, turn rate and
-  the tracker's 14 values. `mask/` and `depth/` (`depth` = share of scenes) are half size. `blender/record.py` lists
+  the tracker's 14 values. `mask/` and `depth/` (`depth` = share of scenes, here all) are half size: pixel (x, y) is (2x, 2y) in the picture. Depth is in
+  whole millimetres along the optical axis, without noise or holes; 0 is beyond 65 m. `blender/record.py` lists
   every field.
 - `scripts/check_record.py DIR...` projects each record back onto its picture and labels and checks sizes, tilt, ids and
   motion. `--sheet OUT.jpg --pick 50` draws them for a look by eye.
