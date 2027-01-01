@@ -23,10 +23,15 @@ depth = 0.25
 robots = ["known"]
 sequence = 16
 depth = 0.25
+[profiles.mid]
+bright = true
+robots = ["known"]
+sequence = 60
+depth = 0.25
 [profiles.long]
 bright = true
 robots = ["known"]
-sequence = 180
+sequence = 240
 depth = 0.25
 [profiles.still]
 bright = true
@@ -123,21 +128,27 @@ count = 6400
 seed = 6014
 
 [[splits]]
+name = "old_mid"
+profile = "mid"
+count = 3000
+seed = 6016
+
+[[splits]]
 name = "old_long"
 profile = "long"
-count = 18000
+count = 15120
 seed = 6015
 
 [[splits]]
 name = "old_still"
 profile = "still"
-count = 1200
+count = 2800
 seed = 6011
 
 [[splits]]
 name = "old_still_dim"
 profile = "still_dim"
-count = 300
+count = 1200
 seed = 6012
 
 [[splits]]
