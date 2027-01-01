@@ -585,3 +585,15 @@ fn reach_rows_are_checked_and_reach_the_manifest() {
         assert!(!ok(vec![row], false), "{row:?}");
     }
 }
+
+#[test]
+fn decoys_need_objects_and_signs() {
+    let mut cfg = old_config("decoys");
+    assert!(cfg.profiles["x4_decoys"].decoys && !cfg.profiles["x3_signs"].decoys);
+    assert!(cfg.validate().is_ok());
+    for (objects, signs) in [(true, false), (false, true), (false, false)] {
+        let p = cfg.profiles.get_mut("x4_decoys").unwrap();
+        (p.objects, p.signs) = (objects, signs);
+        assert!(cfg.validate().is_err(), "objects {objects}, signs {signs}");
+    }
+}

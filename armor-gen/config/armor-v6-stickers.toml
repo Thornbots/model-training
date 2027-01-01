@@ -470,3 +470,42 @@ name = "old_test_reach"
 profile = "reach_heldout"
 count = 600
 seed = 5801
+
+# Lettered wall tiles and the base's own armour, never labelled: the third round's model read them as robots. Lit robots
+# stand beside them in half the scenes. The test is never trained on.
+[profiles.x4_decoys]
+bright = true
+objects = true
+signs = true
+decoys = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.decoys_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+signs = true
+decoys = true
+[[splits]]
+name = "old4_decoys"
+profile = "x4_decoys"
+count = 6000
+seed = 5901
+[[splits]]
+name = "old_test_decoys"
+profile = "decoys_heldout"
+count = 480
+seed = 5902
+
+# Second gates, same profiles and difficulty as the first, new scenes: the first ones were opened for the third round.
+[[splits]]
+name = "old_gate2"
+profile = "gate"
+count = 1500
+seed = 4117
+[[splits]]
+name = "old_gate2_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 5217

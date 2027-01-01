@@ -249,6 +249,9 @@ pub struct Profile {
     /// With `objects`: screens with text and red signs with a round badge, by the wall.
     #[serde(default)]
     pub signs: bool,
+    /// With `signs`: lettered wall tiles and the base's own armour, never labelled.
+    #[serde(default)]
+    pub decoys: bool,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -453,6 +456,9 @@ impl Config {
                 if (last - 1.0).abs() > 1e-9 {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
                 }
+            }
+            if p.decoys && !(p.objects && p.signs) {
+                bail!("profile {}: decoys need objects and signs", s.profile);
             }
             if let Some(rows) = &p.reach {
                 if p.off_panels || p.objects {

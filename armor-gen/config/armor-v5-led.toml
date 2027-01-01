@@ -390,3 +390,27 @@ name = "x_fours"
 profile = "x_fours"
 count = 5000
 seed = 4212
+
+# v6 only. Lettered wall tiles and the base's own armour, never labelled, see armor-v6-stickers.toml.
+[profiles.x4_decoys]
+bright = true
+objects = true
+signs = true
+decoys = true
+led_strength = [30.0, 260.0]
+[[splits]]
+name = "x4_decoys"
+profile = "x4_decoys"
+count = 3000
+seed = 4401
+# v6's second gates, same profiles and difficulty as the first, new scenes.
+[[splits]]
+name = "gate2"
+profile = "gate"
+count = 1500
+seed = 4117
+[[splits]]
+name = "gate2_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 4217

@@ -8,6 +8,7 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -84,6 +85,7 @@ SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of t
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
+DECOYS = PROFILE.get('decoys', False)
 REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
@@ -1822,7 +1824,10 @@ def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
     if kind == 'sign':
-        return root, sign(rng, root, rng.choice(('screen', 'badge'))), 0.3
+        kind = rng.choice(('tile', 'tile', 'tile', 'base', 'base', 'screen', 'badge') if DECOYS else ('screen', 'badge'))
+        if kind == 'base':
+            return root, *base_tower(rng, root)
+        return root, letter_tile(rng, root) if kind == 'tile' else sign(rng, root, kind), 0.3
     if kind == 'shelf':
         w, d, gap, n = rng.uniform(0.8, 1.6), rng.uniform(0.34, 0.5), rng.uniform(0.30, 0.46), rng.randint(2, 4)
         base, t = rng.uniform(0.06, 0.2), 0.025
@@ -1909,6 +1914,82 @@ def sign(rng, root, kind):
     text_on(rng, root, side * 1.7, -0.006, z, side * 0.5, card_mat)
     note_item(o, 'badge', family, (0, -0.01, 0), side)
     return side * 4
+
+
+# 5 x 7 block letters like those on the walls of older fields, one string per row, and a few numbers.
+TILE_GLYPHS = {k: v.split() for k, v in {
+    'A': '.###. #...# #...# ##### #...# #...# #...#', 'B': '####. #...# #...# ####. #...# #...# ####.',
+    'C': '.#### #.... #.... #.... #.... #.... .####', 'D': '####. #...# #...# #...# #...# #...# ####.',
+    'E': '##### #.... #.... ####. #.... #.... #####', 'F': '##### #.... #.... ####. #.... #.... #....',
+    'G': '.#### #.... #.... #..## #...# #...# .####', 'H': '#...# #...# #...# ##### #...# #...# #...#',
+    '1': '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.', '2': '####. ....# ....# .###. #.... #.... #####',
+    '3': '####. ....# ....# .###. ....# ....# ####.', '4': '#..#. #..#. #..#. ##### ...#. ...#. ...#.'}.items()}
+
+
+def letter_tile(rng, root):
+    """Flat red or blue wall tiles with a border and a block letter, on a dark board. Never a panel: no light bars.
+    Front towards -y; returns the board's width."""
+    side, n = rng.uniform(0.13, 0.32), rng.choice((1, 1, 2, 3))
+    gap, z = side * rng.uniform(1.0, 3.0), rng.uniform(0.25, 0.9) + side / 2
+    w, h = n * side + (n + 1) * gap, z + side * rng.uniform(0.7, 1.5)
+    board = material('obj-board', rng.choice(((0.008, 0.008, 0.009), (0.02, 0.022, 0.025), (0.045, 0.05, 0.05), (0.3, 0.3, 0.3))), roughness=rng.uniform(0.4, 0.9))
+    boxes('obj-board', [((0, 0.02, h / 2), (w, 0.03, h), 0)], [board], root)
+    glow = math.exp(rng.uniform(math.log(0.15), math.log(1.5))) if rng.random() < 0.4 else 0.0
+    style = rng.random()
+    for i in range(n):
+        red = rng.random() < 0.5
+        v = rng.uniform(0.35, 1.0)
+        back = tuple(c * v for c in (rng.choice(((0.62, 0.015, 0.02), (0.75, 0.05, 0.02))) if red else rng.choice(((0.01, 0.10, 0.50), (0.02, 0.22, 0.62)))))
+        ink = rng.choice(((0.85, 0.85, 0.82), (0.75, 0.55, 0.15) if red else (0.45, 0.72, 0.85), (0.85, 0.55, 0.5) if red else (0.6, 0.8, 0.9)))
+        if rng.random() < 0.08:
+            back = (0.25, 0.25, 0.25)
+        mats = [material(f'obj-tile-{k}', c, roughness=0.5, **(dict(emission=glow) if glow else {})) for k, c in (('back', back), ('ink', ink))]
+        edge, line, cell = rng.uniform(0.0, 0.05) * side, rng.uniform(0.03, 0.07) * side, side * rng.uniform(0.085, 0.115)
+        parts = [((0, 0, 0), (side, 0.006, side), 0)]
+        if style < 0.75:
+            q = side / 2 - edge - line / 2
+            parts += [((0, -0.004, p * q), (2 * q + line, 0.002, line), 1) for p in (-1, 1)] + [((p * q, -0.004, 0), (line, 0.002, 2 * q + line), 1) for p in (-1, 1)]
+        glyph = TILE_GLYPHS[rng.choice('1234') if rng.random() < 0.12 else rng.choice('AABBCCDDEEFGH')]
+        # Merged along each row, so cells leave no seams.
+        for r, row in enumerate(glyph):
+            for m in re.finditer('#+', row):
+                parts.append((((sum(m.span()) / 2 - 2.5) * cell, -0.004, (3 - r) * cell * 0.9), ((m.end() - m.start()) * cell, 0.002, cell * 0.9), 1))
+        o = boxes('obj-tile', parts, mats, root, (-w / 2 + gap + side / 2 + i * (side + gap), -0.001, z))
+        note_item(o, 'tile', 'red' if red else 'blue', (0, -0.006, 0), side)
+    return w
+
+
+def base_tower(rng, root):
+    """The base: a dark tapered tower with its own armour, a track symbol between two light bars. It must not get a number.
+    Front towards -y; returns width and depth."""
+    color, h = rng.randrange(2), rng.uniform(0.8, 1.35)
+    w0, w1, d0, d1 = rng.uniform(0.55, 0.9), rng.uniform(0.22, 0.34), rng.uniform(0.5, 0.8), rng.uniform(0.18, 0.3)
+    verts = [(x * w / 2, y * d / 2, z) for w, d, z in ((w0, d0, 0), (w1, d1, h)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    shell = material('obj-base', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075))), roughness=rng.uniform(0.35, 0.8))
+    raw_mesh('obj-base', verts, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [shell], parent=root)
+    level = math.exp(rng.uniform(math.log(1.5), math.log(30)))
+    tone = (0.02, rng.uniform(0.15, 0.6), 1.0) if color == 0 else (1.0, rng.uniform(0.03, 0.15), rng.uniform(0.02, 0.12))
+    bar, print_ = material('obj-base-bar', tone, emission=level, roughness=0.4), material('obj-base-print', (0.8, 0.8, 0.78), roughness=0.6)
+    amber = material('obj-base-amber', (1.0, 0.25, 0.04), emission=level * 0.6, roughness=0.4)
+    boxes('obj-base-top', [((0, 0, h + 0.05), (w1 * rng.uniform(0.9, 1.8), 0.05, 0.03), 0), ((0, 0, h + 0.02), (0.05, 0.05, 0.05), 1)], [bar, shell], root)
+    if rng.random() < 0.6:
+        text_on(rng, root, 0, -d0 / 2 * 0.93 - 0.01, h * 0.15, 0.16, print_)
+    share = rng.uniform(0.5, 0.72)  # height of the armour on the tower
+    lean = (math.atan2((d0 - d1) / 2, h), math.atan2((w0 - w1) / 2, h))
+    plates = [(0, d0 + (d1 - d0) * share, lean[0])] + [(p * math.pi / 2, w0 + (w1 - w0) * share, lean[1]) for p in (-1, 1)]
+    for yaw, depth, tilt in plates:
+        turn = empty('obj-base-side', root, (0, 0, h * share), (0, 0, yaw))
+        spacing, length = rng.choice((0.131, 0.131, 0.225)), rng.uniform(0.05, 0.065)
+        plate = boxes('obj-base-armor', [((0, 0, 0), (spacing + 0.02, 0.02, 0.125), 0)] + [((p * spacing / 2, -0.012, 0), (0.008, 0.01, length), 1) for p in (-1, 1)], [shell, bar], turn, (0, -depth / 2 - 0.014, 0), (-tilt, 0, 0))
+        note_item(plate, 'base', 'red' if color else 'blue', (0, -0.018, 0), spacing)
+        if rng.random() < 0.2:  # the lit module above it: two bars over a bright strip, no symbol
+            boxes('obj-base-strip', [((0, -0.014, -0.045), (spacing * 0.55, 0.008, 0.016), 0)], [amber], plate)
+            continue
+        k, lines = rng.uniform(0.07, 0.09), [((-0.45, -0.5), (-0.12, 0.5)), ((0.45, -0.5), (0.12, 0.5)), ((-0.12, 0.5), (0.12, 0.5)), ((-0.24, 0.12), (0.24, 0.12)), ((-0.36, -0.24), (0.36, -0.24)), ((0, -0.5), (0, 0.5))]
+        for (x0, z0), (x1, z1) in lines[:rng.choice((5, 5, 6))]:
+            dx, dz = (x1 - x0) * k, (z1 - z0) * k
+            boxes('obj-base-line', [((0, 0, 0), (math.hypot(dx, dz) + 0.004, 0.002, k * 0.07), 0)], [print_], plate, ((x0 + x1) / 2 * k, -0.012, (z0 + z1) / 2 * k), (0, -math.atan2(dz, dx), 0))
+    return w0, d0
 
 
 def object_scene(rng, index, room):
