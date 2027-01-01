@@ -217,7 +217,8 @@ class Kit:
         self.arms = [0.0, 0.0]
         if rng.random() < 0.35:
             self.arms[rng.randrange(2)] = rng.uniform(0.01, 0.08)
-        self.rise = rng.gauss(0, 0.003) if rng.random() < 0.45 else rng.uniform(-0.03, 0.09)
+        rise = rng.gauss(0, 0.003) if rng.random() < 0.5 else rng.choice((-1, 1)) * rng.uniform(0.01, 0.09)
+        self.lifts = (max(0.0, -rise), max(0.0, rise))  # front and back, sides
         self.yaw = self.pitch = None
 
     u = property(lambda self: self.rng.uniform)
@@ -519,7 +520,7 @@ def box_mounts(k, hx, hy, z, gap, free=True, **kw):
     for i in range(4):
         half = hx if i % 2 == 0 else hy
         g = (gap[i % 2] if isinstance(gap, tuple) else gap) + (k.arms[i % 2] if free else 0.0)
-        k.mount(i, half + g, z + (k.rise if i % 2 else 0.0), g, **kw)
+        k.mount(i, half + g, z + k.lifts[i % 2], g, **kw)
 
 
 def rail_frame(k, x, y, z0, z1, size, mid=True):
@@ -611,7 +612,7 @@ def d_omni(k, diamond=False):
     z = k.u(0.13, 0.17)
     g, wide = k.u(0.048, 0.052), k.u(0.15, 0.2)
     for i in range(4):
-        k.mount(i, half + g + k.arms[i % 2], z + (max(-0.02, k.rise) if i % 2 else 0), g + k.arms[i % 2], width=wide)
+        k.mount(i, half + g + k.arms[i % 2], z + k.lifts[i % 2], g + k.arms[i % 2], width=wide)
     return half, z1 + 0.005
 
 
@@ -688,7 +689,7 @@ def d_shell(k):
             k.wheel(sx * (px - 0.072), sy * (py - w / 2 - 0.018), r, w, 'mecanum', motor=False)
     z, g, style = k.u(0.12, 0.14), out + k.u(-0.005, 0.004), k.rng.choice(('foam', 'bar', 'wedge'))
     for i in range(4):
-        k.mount(i, (hx if i % 2 == 0 else hy) + g, z + (max(0.0, min(0.03, k.rise)) if i % 2 else 0.0), g, width=0.15, style=style)
+        k.mount(i, (hx if i % 2 == 0 else hy) + g, z + min(0.03, k.lifts[i % 2]), g, width=0.15, style=style)
     c.box((0, 0, z1 + 0.002), (hx * 1.5, hy * 1.5, 0.004), k.plate)
     for s in (-1, 1):
         k.decal(c, at(s * hx * 0.6, 0, z1 + 0.004, rz=s * math.pi / 2), 0.08, 0.035)
@@ -734,7 +735,7 @@ def d_hero_ring(k):
         c.cyl((d - 0.115, 0.03, (r + z1) / 2 + 0.01), 0.011, 0.08, k.rng.choice(k.pool['bright'] + [k.metal]), m=m @ Matrix.Identity(4))
     z, g, wide = k.u(0.17, 0.21), k.u(0.048, 0.055), k.u(0.18, 0.24)
     for i in range(4):
-        k.mount(i, half + g + k.arms[i % 2], z + (k.rise if i % 2 else 0.0), g + k.arms[i % 2], width=wide)
+        k.mount(i, half + g + k.arms[i % 2], z + k.lifts[i % 2], g + k.arms[i % 2], width=wide)
     ring = k.u(0.115, 0.135)
     y_, g_ = k.turret(0, z1 + 0.006, 1.2, 'fork', 0.0225, k.u(0.14, 0.2), 'none', ring=ring, dip=0.05)
     y_.ring((-0.005, 0, 0.055), ring * 1.08, ring * 1.0, 0.07, k.body, n=32)
@@ -757,7 +758,7 @@ def d_scout(k):
     box_mounts(k, x, y, z, (gx, gy), width=k.u(0.15, 0.2))
     for i in range(4):
         reach, g = ((x, gx + k.arms[0]), (y, gy + k.arms[1]))[i % 2]
-        za = z + (k.rise if i % 2 else 0.0)
+        za = z + k.lifts[i % 2]
         kept, c.here = c.here, at(rz=i * math.pi / 2)
         c.box((reach + g / 2 - 0.018, 0, za - 0.056), (g, 0.05, 0.010), k.rail)
         c.here = kept
@@ -931,16 +932,6 @@ DESIGNS = {
 }
 HELD_OUT = ('diamond', 'hero_ring')  # never in a training profile
 GROUPS = {'known': [n for n in DESIGNS if n not in HELD_OUT], 'new': list(HELD_OUT)}
-HOME = {'hero': 0, 'engineer': 1, 'standard': 2, 'sentry': 3}  # the number a family most often carries
-
-
-def pick(rng, names, identity):
-    """A design for a robot with this number. Every design gets every number; sentries get more 7s and so on."""
-    def weight(n):
-        home = HOME.get(DESIGNS[n][1])
-        boost = 3.0 if home == 3 else 1.6
-        return boost if home == identity else 1.0
-    return rng.choices(names, [weight(n) for n in names])[0]
 
 
 def solid(root, skip=()):

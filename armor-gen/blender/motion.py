@@ -59,9 +59,13 @@ def knots(rng, length, draw, limit, steady):
     return Blend(times, rates)
 
 
-def drive_rates(rng, length, top=4.0):
+def drive_kind(rng):
+    return rng.choices(('still', 'steady', 'change'), (25, 30, 45))[0]
+
+
+def drive_rates(rng, length, top=4.0, kind=None):
     """About a quarter stand still, some drive steadily, the rest speed up, brake, turn and reverse."""
-    kind = rng.choices(('still', 'steady', 'change'), (25, 30, 45))[0]
+    kind = kind or drive_kind(rng)
     if kind == 'still':
         return kind, Blend([0.0], [(0.0, 0.0)])
     speed, heading = top * rng.random() ** 0.8, rng.uniform(-math.pi, math.pi)

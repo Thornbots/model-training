@@ -19,7 +19,7 @@ ported from v8 (`blender/render_armor.py`).
 | `scripts/overlay.py` | Label overlays for spot checks |
 | `run_26_mid_season_model_v4.sh` | The v4 run on the Mac mini, by stage |
 | `config/armor-v5-led.toml`, `run_armor_v5.sh` | 2027 LED panels: see [armor-v5](../docs/armor-v5.md) |
-| `config/armor-v6-robots-old.toml`, `armor-v6-robots-led.toml` | Panels on whole robots, and sequences: see [below](#panels-on-whole-robots) |
+| `config/armor-robots-old.toml`, `armor-robots-led.toml` | Panels on whole robots, and sequences: see [below](#panels-on-whole-robots) |
 | `config/armor-v6-stickers.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor-v5-led.toml`: see [Old panels](#old-panels-beside-led-ones) |
 | `scripts/build_v6_set.py`, `score_v6.py`, `config/armor-v6-limits.json` | One model for both panel kinds: training sets, scores, targets. See [armor-v6](../docs/armor-v6.md) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
@@ -106,13 +106,13 @@ since the robot's PnP takes one.
 
 ## Panels on whole robots
 
-`config/armor-v6-robots-{old,led}.toml` put every robot panel on a robot. `blender/robots.py` builds 14 kinds of robot
+`config/armor-robots-{old,led}.toml` put every robot panel on a robot. `blender/robots.py` builds 14 kinds of robot
 from simple parts, with random sizes and colours, beside the sentry CAD; none is copied from a real one. Each follows the 2026 size, tilt, height
 and clear-view rules, which `check()` there tests on the finished model. `diamond` and `hero_ring` (group `new`) are
 never trained on.
 
 - `robots = ["known"]` in a profile turns this on. Bases and outposts stay on their own towers.
-- `sequence = 16` makes each scene 16 pictures in a row, 1/60 s apart (`frame_s`). Robots and camera drive, turn, spin,
+- `sequence = 16` makes each scene 16 pictures in a row, 1/60 s apart. With `frame_s` over 0.1 they are single pictures instead, each from its own camera. Robots and camera drive, turn, spin,
   stop and reverse on exact smooth paths (`blender/motion.py`), up to 4 m/s and 2 turns/s. Start and size of every chunk must be a
   multiple of `sequence`.
 - `record/<n>.json` holds the camera, every robot and all four of its panels, hidden or not: pose, speed, turn rate and
