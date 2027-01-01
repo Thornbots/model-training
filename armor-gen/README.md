@@ -99,6 +99,13 @@ since the robot's PnP takes one.
 - With 0.7 px of corner noise at 2 to 5 m, these corners cost LED panels 0 to
   30% more yaw error and 20 to 55% more range error than their own.
 
+## 16-bit check before publishing
+
+The robot's TensorRT engine runs in 16-bit, where values above 65,504 become
+infinite. `scripts/check_fp16.py MODEL.onnx OUT LIST.txt` runs the exported graph
+node by node in 16-bit and 32-bit, and fails on NaN, infinity or a margin under 4.
+It doesn't run TensorRT, which merges nodes its own way. It needs a GPU.
+
 ## New face: drop in PNGs and update the TOML
 
 1. Put one PNG per class in `faces/<set>/` (for the dot-matrix screen,
