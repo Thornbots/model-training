@@ -87,6 +87,7 @@ OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
 TILES = PROFILE.get('tiles', False)
 STRUCTURES = PROFILE.get('structures', False)
+SYMBOLS = PROFILE.get('symbols') or 0.0  # share of lit robots and loose plates that carry a base or outpost symbol instead of a number
 REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
@@ -709,10 +710,21 @@ def belongs_to(obj, ancestor):
     return False
 
 
+def panel_class(panel):
+    """(class id, identity) of a panel as built, which can differ from its robot's number (SYMBOLS)."""
+    return panel['cls'], panel['identity']
+
+
 def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, face_set, blank, bar_mat, fmat, lit=True):
     """Instance the class's glTF panel on a mount; face_set False means the first in face_mix."""
     assert not blank and not use_large and identity in range(6), f'Invalid armor face: identity={identity}'
     face_set = face_set or FACE_MIX[0][0]
+    if SYMBOLS and lit and not parent.get('own_class'):
+        # One draw per robot. The labels take the class from the panel, see panel_class.
+        draw = random.Random(f'{a.seed}-{cur_scene_idx}-{parent.location.x:.4f}-{parent.location.y:.4f}-symbol')
+        if draw.random() < SYMBOLS:
+            identity = draw.choice((4, 5))
+            cls = STRUCTURE_CLASS[color, ('base', 'outpost')[identity - 4]]
     mount = empty('armor mount', parent, mount_loc, mount_rot)
     if tuple(parent.scale) != (1.0, 1.0, 1.0):
         # Stretched robot bodies move the mounts but must not stretch the panels.
@@ -720,6 +732,7 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
         mount.location = Vector(mount_loc) * parent.scale
     panel = empty('panel', mount)
     panel.rotation_euler = panel_rotation
+    panel['cls'], panel['identity'] = cls, identity
     parts = panel_templates[cls, face_set]
     part('armor frame', parts['frame'], panel, mat=fmat)
     if LED:
@@ -949,6 +962,7 @@ def evaluate_pending(pending, img_w, img_h):
     for actor_root, cls, color, identity, face_set, lit, panel in pending:
         if not lit:
             continue
+        cls, identity = panel_class(panel)
         if actor_root is not None and (actor_root.name not in bpy.data.objects or actor_root.hide_render):
             continue
         pos = panel.matrix_world @ Vector((0, 0, bar_ends(panel)[0].z))
@@ -1079,7 +1093,8 @@ def add_left_out(pending, labels, truth, img_w, img_h):
             continue
         entry = next((q for q in pending if q[6] == panel), None)
         assert entry, f'lit panel {panel.name} is not in the scene list'
-        _, cls, color, identity, face_set, _, _ = entry
+        _, _, color, _, face_set, _, _ = entry
+        cls, identity = panel_class(panel)
         ahead = all(camera_point(panel.matrix_world @ k)[2] > 0.05 for k in BOX_LOCAL + bar_ends(panel))
         box = seen
         if ahead:
@@ -1828,7 +1843,9 @@ def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
     if kind == 'sign':
-        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('base', 'base', 'outpost', 'outpost') * STRUCTURES)
+        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('base', 'base', 'outpost', 'outpost') * STRUCTURES + ('plates',) * 6 * (STRUCTURES and SYMBOLS > 0))
+        if kind == 'plates':
+            return root, *loose_plates(rng, root)
         if kind in ('base', 'outpost'):
             return root, *tower(rng, root, kind)
         return root, letter_tile(rng, root) if kind == 'tile' else sign(rng, root, kind), 0.3
@@ -1962,11 +1979,61 @@ def letter_tile(rng, root):
     return w
 
 
+def any_class(rng, color, symbols):
+    """(class id, identity) of one colour: a base or outpost symbol with this chance, else a robot number."""
+    identity = rng.choice((4, 5)) if rng.random() < symbols else rng.randrange(4)
+    return (STRUCTURE_CLASS[color, ('base', 'outpost')[identity - 4]] if identity > 3 else 4 * color + identity), identity
+
+
+def loose_plates(rng, root):
+    """Lit panels with any symbol or number away from robots and towers: on a post, a box, a board, or a hand-held slab like a
+    phone. Front towards -y; returns width and depth."""
+    form = rng.choice(('post', 'box', 'board', 'slab', 'slab'))
+    dark = material('obj-plate-body', rng.choice(((0.006, 0.006, 0.007), (0.02, 0.02, 0.022), (0.07, 0.07, 0.075), (0.4, 0.4, 0.38), (0.25, 0.15, 0.07))), roughness=rng.uniform(0.15, 0.9))
+    z, n = rng.uniform(0.25, 1.2), rng.choice((1, 2, 3)) if form == 'board' else 1
+    step = rng.uniform(0.17, 0.4)
+    w = n * step if form == 'board' else 0.2
+    if form == 'board':
+        boxes('obj-plate-board', [((0, 0.03, (z + 0.15) / 2), (w + 0.1, 0.03, z + 0.15), 0)], [dark], root)
+    elif form == 'box':
+        side = rng.uniform(0.16, 0.5)
+        boxes('obj-plate-box', [((0, side / 2 + 0.01, z), (side, side, side * rng.uniform(0.8, 1.3)), 0), ((0, side / 2, z / 2), (0.05, 0.05, z), 0)], [dark], root)
+        w = side
+    for i in range(n):
+        color = rng.randrange(2)
+        cls, identity = any_class(rng, color, 0.65)
+        loose = form in ('post', 'slab')
+        hold = empty('obj-plate-hold', root, ((i - (n - 1) / 2) * step, -0.03, z), (0, 0, -math.pi / 2 + (rng.uniform(-0.5, 0.5) if loose else 0)))
+        hold['own_class'] = True
+        turn = (rng.uniform(-0.45, 0.45) if loose else rng.uniform(-0.05, 0.05), rng.uniform(-0.4, 0.4) if loose else 0.0, 0.0)
+        bmat = rng.choice(bar_mats[color]) if STICKER else unlit_bar_mat
+        panel, fs = attach_panel(hold, (0, 0, 0), turn, cls, color, identity, False, False, False, bmat, rng.choice(frame_mats))
+        objs['panels'].append((root, cls, color, identity, fs, True, panel))
+        note_item(empty('obj-plate-aim', hold, (0, 0, 0), (0, 0, math.pi / 2)), 'plate', ('blue', 'red')[color], (0, 0, 0), 0.131)
+        if form == 'post':
+            cylinder('obj-plate-post', (0, 0.03, z / 2), 0.012, z, prop_mats['metal_rack'], root)
+        if form != 'slab':
+            continue
+        # A dark slab behind the panel, and a hand: an arm from below and fingers over the slab's edge.
+        grip = empty('obj-plate-grip', hold, (0, 0, 0), turn)
+        sw, sh, drop = rng.uniform(0.15, 0.22), rng.uniform(0.24, 0.42), rng.uniform(-0.08, 0.08)
+        boxes('obj-slab', [((-0.045, 0, drop), (0.02, sw, sh), 0)], [dark], grip)
+        skin = material('obj-skin', rng.choice(((0.55, 0.30, 0.20), (0.35, 0.18, 0.10), (0.12, 0.055, 0.03), (0.65, 0.42, 0.32))), roughness=0.6)
+        cylinder('obj-arm', (-0.08, 0, drop - sh / 2 - 0.14), 0.035, 0.36, skin, grip)
+        for k in range(rng.randint(2, 4)):
+            side, reach = rng.choice((-1, 1)), rng.uniform(0.02, 0.06)
+            cylinder('obj-finger', (0.012, side * (sw / 2 - reach / 2), drop - sh * rng.uniform(0.1, 0.4)), 0.010, reach + 0.05, skin, grip, rotation=(math.pi / 2 + rng.uniform(-0.4, 0.4), 0, 0))
+    return w, 0.12
+
+
 def tower(rng, root, kind):
     """A base (tapered, one plate in front and one on each side) or an outpost (a column with a collar of three plates).
     Every plate is a real lit panel of its own class, labelled by the robots' rules. Front towards -y; returns width and depth."""
     color = rng.randrange(2)
     cls, identity = STRUCTURE_CLASS[color, kind], 4 if kind == 'base' else 5
+    root['own_class'] = True
+    if SYMBOLS and rng.random() < 0.6:  # a tower must not give its plates away: any number, or the other symbol
+        cls, identity = any_class(rng, color, 0.3)
     shell = material('obj-tower', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075), (0.35, 0.35, 0.34))), roughness=rng.uniform(0.35, 0.8))
     lamp = rng.choice(bar_mats[color]) if STICKER else material('obj-tower-lamp', ((0.02, 0.3, 1.0), (1.0, 0.07, 0.03))[color], emission=math.exp(rng.uniform(math.log(1.5), math.log(30))), roughness=0.4)
     print_ = material('obj-tower-print', (0.8, 0.8, 0.78), roughness=0.6)
@@ -2085,16 +2152,19 @@ def object_view(rng, pending, img_w, img_h, room):
         turn = item['obj'].matrix_world.to_euler('XYZ').z + rng.uniform(-0.9, 0.9)
         pos = item['obj'].matrix_world @ item['centre']
         # The target is as wide as a panel usually is: 12 to 60 px.
-        dist = min(8.0, max(1.5, cam.data.lens / 36 * img_w * item['width'] / math.exp(rng.uniform(math.log(12), math.log(60)))))
+        near, widest = (0.6, 150) if SYMBOLS else (1.5, 60)
+        dist = min(8.0, max(near, cam.data.lens / 36 * img_w * item['width'] / math.exp(rng.uniform(math.log(12), math.log(widest)))))
         loc = pos + Vector((math.sin(turn), -math.cos(turn), 0)) * dist
         loc.z = rng.uniform(0.22, 0.65) if rng.random() < 0.7 else rng.uniform(0.65, 1.5)
+        if dist < 1.5:
+            loc.z = max(0.15, pos.z + rng.uniform(-0.3, 0.3) * dist)
         if room and (abs(loc.x) > room[0] - 0.4 or loc.y > room[1] - 0.4) or loc.y < -9.0:
             continue
         if any((Vector((loc.x, loc.y, 0)) - q['loc']).length < q['radius'] + 0.5 for q in objs['stations']) or any((Vector((loc.x, loc.y, 0)) - r['loc']).length < 0.9 for r in objs['robots']):
             continue
         aim = pos + Vector((math.cos(turn), math.sin(turn), 0)) * rng.uniform(-0.3, 0.3) * dist + Vector((0, 0, rng.uniform(-0.12, 0.12) * dist))
         set_camera(loc, aim_camera(loc, aim, rng.uniform(-10, 10) if rng.random() < 0.2 else rng.uniform(-3, 3)).to_euler('XYZ'), None)
-        if close_from_above(cam.location) or (aim - loc).normalized().z > 0.26:  # 15 degrees up: no ceiling views
+        if close_from_above(cam.location) and not SYMBOLS or (aim - loc).normalized().z > (0.4 if SYMBOLS else 0.26):  # 15 degrees up: no ceiling views
             continue
         labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
         graph = depsgraph_now()

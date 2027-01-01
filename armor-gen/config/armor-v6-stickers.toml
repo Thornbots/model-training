@@ -546,6 +546,89 @@ profile = "structures_heldout"
 count = 600
 seed = 5914
 
+# Base and outpost symbols at every size, on robots, loose plates, hand-held slabs and towers, mixed with numbers: only the
+# symbol tells the class. Close panels are up to 150 pixels wide.
+[profiles.x6_close]
+bright = true
+symbols = 0.6
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+distance_bands = [[1.0, 1.2, 4.0]]
+reach = [[0.45, 0.0, 60.0, 0.62, 1.6], [0.35, 0.0, 60.0, 1.6, 6.0], [0.20, 60.0, 85.0, 0.62, 4.0]]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x6_hard]
+bright = true
+symbols = 0.55
+hard = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x6_match]
+bright = true
+symbols = 0.5
+match_hard = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.x6_mix]
+bright = true
+symbols = 0.55
+objects = true
+signs = true
+tiles = true
+structures = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.sym_close_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+symbols = 0.6
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+distance_bands = [[1.0, 1.2, 4.0]]
+reach = [[0.45, 0.0, 60.0, 0.62, 1.6], [0.35, 0.0, 60.0, 1.6, 6.0], [0.20, 60.0, 85.0, 0.62, 4.0]]
+[profiles.sym_mix_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+symbols = 0.55
+objects = true
+signs = true
+tiles = true
+structures = true
+[[splits]]
+name = "old6_close"
+profile = "x6_close"
+count = 3000
+seed = 5920
+[[splits]]
+name = "old6_hard"
+profile = "x6_hard"
+count = 1200
+seed = 5921
+[[splits]]
+name = "old6_match"
+profile = "x6_match"
+count = 1200
+seed = 5922
+[[splits]]
+name = "old6_mix"
+profile = "x6_mix"
+count = 1800
+seed = 5923
+[[splits]]
+name = "old_test_sym_close"
+profile = "sym_close_heldout"
+count = 400
+seed = 5924
+[[splits]]
+name = "old_test_sym_mix"
+profile = "sym_mix_heldout"
+count = 400
+seed = 5925
+
 # Second gates, same profiles and difficulty as the first, new scenes: the first ones were opened for the third round.
 [[splits]]
 name = "old_gate2"

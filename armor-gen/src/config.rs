@@ -255,6 +255,10 @@ pub struct Profile {
     /// With `signs`: bases and outposts, whose plates are labelled as classes of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structures: bool,
+    /// Share of lit robots and loose plates that carry a base or outpost symbol instead of a number, so that only the
+    /// symbol tells the class. With `structures`, towers then carry numbers too, and plates stand loose or hand-held.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbols: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -459,6 +463,13 @@ impl Config {
                 if (last - 1.0).abs() > 1e-9 {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
                 }
+            }
+            let has_symbols = self.classes.iter().any(|c| c.robot == "base") && self.classes.iter().any(|c| c.robot == "outpost");
+            if p.symbols.is_some_and(|v| !(0.0..=1.0).contains(&v) || !has_symbols) {
+                bail!(
+                    "profile {}: symbols is a share from 0 to 1 and needs base and outpost classes",
+                    s.profile
+                );
             }
             if (p.tiles || p.structures) && !(p.objects && p.signs) {
                 bail!("profile {}: tiles and structures need objects and signs", s.profile);

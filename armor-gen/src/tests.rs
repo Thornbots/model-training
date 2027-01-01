@@ -606,3 +606,15 @@ fn tiles_and_structures_need_objects_and_signs() {
         assert!(cfg.validate().is_err(), "objects {objects}, signs {signs}");
     }
 }
+
+#[test]
+fn symbols_are_a_share_and_need_their_classes() {
+    let mut cfg = old_config("symbols");
+    assert_eq!(cfg.profiles["x6_mix"].symbols, Some(0.55));
+    assert!(cfg.validate().is_ok());
+    cfg.profiles.get_mut("x6_mix").unwrap().symbols = Some(1.5);
+    assert!(cfg.validate().is_err());
+    cfg.profiles.get_mut("x6_mix").unwrap().symbols = Some(0.5);
+    cfg.classes.retain(|c| c.robot != "outpost");
+    assert!(cfg.validate().is_err());
+}
