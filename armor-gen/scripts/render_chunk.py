@@ -7,8 +7,32 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
 from pathlib import Path
+
+
+def gpu_env(device: str) -> dict:
+    """AMD's RDNA2 copy engine can corrupt or hang when its queue is paused mid-copy, so copy with shaders instead.
+
+    https://github.com/ROCm/rocm-systems/issues/16406. Set HSA_ENABLE_SDMA yourself to override this.
+    """
+    return {**({'HSA_ENABLE_SDMA': '0'} if device == 'HIP' else {}), **os.environ}
+
+
+def run_group(argv, timeout: float, **kw) -> None:
+    """subprocess.run(check=True), but every way out also kills what the command started (--blender may be a wrapper)."""
+    with subprocess.Popen(argv, start_new_session=True, **kw) as p:
+        try:
+            code = p.wait(timeout)
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):  # already gone; macOS reports zombies as EPERM
+                pass
+    if code:
+        raise subprocess.CalledProcessError(code, argv)
 
 
 def main() -> None:
@@ -25,7 +49,10 @@ def main() -> None:
     p.add_argument('--threads', type=int, default=3)
     p.add_argument('--nice', type=int, default=0)
     p.add_argument('--min-free-gb', type=float, default=11.0)
+    p.add_argument('--timeout', type=float, default=5400, help='seconds before a stuck Blender is killed')
     a = p.parse_args()
+    for s in (signal.SIGTERM, signal.SIGHUP):  # Blender has its own process group, so stop it from here
+        signal.signal(s, lambda n, _: sys.exit(128 + n))
     if a.nice:
         os.nice(a.nice)
     manifest = json.loads((a.work / 'build/manifest.json').read_text())
@@ -40,11 +67,11 @@ def main() -> None:
     logs = a.work / 'logs'
     logs.mkdir(exist_ok=True)
     with open(logs / f'render_{name}.log', 'w') as log:
-        subprocess.run(
+        run_group(
             [a.blender, '-b', '-t', str(a.threads), '--python-exit-code', '1', '-P', a.work / 'gen/blender/render_armor.py', '--',
              '--manifest', a.work / 'build/manifest.json', '--split', a.split, '--start-index', str(a.start),
              '--end-index', str(a.end), '--out', tmp, '--device', a.device, '--sim', a.sim, '--hdri', a.hdri],
-            stdout=log, stderr=log, check=True, timeout=5400)
+            stdout=log, stderr=log, timeout=a.timeout, env=gpu_env(a.device))
         subprocess.run([a.python, a.work / 'gen/scripts/sensor_noise.py', tmp, '--seed', str(split['seed']), '--workers', '2',
                         *manifest['render'].get('noise_args', []), *manifest['profiles'][split['profile']].get('noise_args', [])], stdout=log, stderr=log, check=True)
     text = (logs / f'render_{name}.log').read_text()
