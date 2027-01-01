@@ -2439,10 +2439,13 @@ def apart(p, q):
 SEQ_ROBOTS = (3, 24, 26, 20, 15, 12)  # chances of 0 to 5 robots in %; walls, edges and crowding leave fewer in view
 
 
-def seq_distance(rng):
+SEQ_BANDS = ((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0))
+
+
+def seq_distance(rng, band=None):
     """Camera to robot centre: a quarter each in 0.5-2, 2-4, 4-6 and 6-8 m."""
-    lo, hi = rng.choice(((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0)))
-    return rng.uniform(lo, hi)
+    lo, hi = rng.choice(SEQ_BANDS)
+    return rng.uniform(*(SEQ_BANDS[band] if band is not None else (lo, hi)))
 
 
 def sequence_times(length):
@@ -2459,7 +2462,9 @@ def sequence_scene(rng, room):
     fixed, movers, pending = [], [], []  # (x, y, radius); lists of positions over `times`
     eye = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5))
     lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
-    near = seq_distance(rng)
+    # Training clips take turns: every 32 in a row have each number with each distance once.
+    lap = None if a.heldout or jump else cur_scene_idx
+    near = seq_distance(rng, None if lap is None else (lap + lap // 8) % 4)
     twins = len(lits) > 1 and lits[1] and not jump and rng.random() < 0.32  # two alike robots cross in view
 
     # A ramp carries one robot; its plane tilts up to 15 degrees.
@@ -2510,6 +2515,7 @@ def sequence_scene(rng, room):
     seq.update(bots=[], length=length, jump=jump, aim=None)
     middle_of = lambda path: (path.at(length / 2)['x'], path.at(length / 2)['y'])
     number = rng.randrange(8)
+    number = number if lap is None else lap % 8
     for i, on in enumerate(lits):
         cls = number if twins and i == 1 else (number + 5 * i) % 8 if rng.random() < 0.8 else rng.randrange(8)
         ramp = plane if plane and i == 0 else None
