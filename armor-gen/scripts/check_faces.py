@@ -92,7 +92,7 @@ def main():
             bad.append((f'{t[0]} {t[1]} robot {t[2]} {t[3]}', f'changes its number: {dict(Counter(s))}'))
     for t, film in films.items():  # a stale picture shows up in every second frame
         jumps = [np.abs(film[k + 1] - (film[k] + film[k + 2]) / 2).mean() - np.abs(film[k] - film[k + 2]).mean() / 2 for k in film if k + 1 in film and k + 2 in film]
-        if len(jumps) >= 3 and np.median(jumps) > 12:
+        if len(jumps) >= 3 and np.percentile(jumps, 20) > 12:  # in nearly every frame: a lamp mirrored in the panel comes and goes
             bad.append((f'{t[0]} {t[1]} robot {t[2]} {t[3]}', f'flips between two looks by {np.median(jumps):.0f} of 255'))
     for where, what in bad[:20]:
         print(f'  {where}: {what}')
