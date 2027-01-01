@@ -2413,7 +2413,7 @@ def sequence_scene(rng, room):
     inside = lambda x, y, gap: abs(x) < bound[0] - gap and bound[1] + gap < y < bound[2] - gap
     fixed, movers, pending = [], [], []  # (x, y, radius); lists of positions over `times`
     eye = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5))
-    lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS)[0])), reverse=True)
+    lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
     near = seq_distance(rng)
     twins = len(lits) > 1 and lits[1] and not jump and rng.random() < 0.32  # two alike robots cross in view
 
@@ -3378,7 +3378,7 @@ for index in range(a.start_index, end_index):
     if SEQUENCE:
         labels, truth, hfov_deg, sequence_note = sequence_view(view_idx, pending, img_w, img_h)
         s.view_settings.exposure = st['base_exposure'] + (rng_v.uniform(-0.3, 0.3) if seq['jump'] else 0.0)
-        s.render.image_settings.quality = 90
+        s.render.image_settings.file_format, s.render.image_settings.compression = 'PNG', 5  # sensor_noise.py makes the JPEG
 
     skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if TRACKED else ([], None)
     if cli.corners == 'bars':
@@ -3407,7 +3407,7 @@ for index in range(a.start_index, end_index):
     if sequence_note:
         scene.update(dict(scene=sequence_note['id'], time_s=0.0) if seq['jump'] else dict(sequence=sequence_note['id'], frame=view_idx, time_s=round(view_idx * FRAME_S, 6)))
         scene['camera'].update(sequence_note['camera'])
-    s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
+    s.render.filepath = str(a.output / 'images' / f"{stem}.{'png' if SEQUENCE else 'jpg'}")
     if not cli.truth_only:
         bpy.ops.render.render(write_still=True)
     if scene:

@@ -1,12 +1,12 @@
 # LED panels on whole robots, for the whole-robot network. See README "Panels on whole robots".
 # "known" designs train; "new" ones, and the held-out rooms, are only for checking. Seeds 6000-6999.
-# Stills are 4 views of one scene half a second apart, each from its own camera. Sequences run at 60/s.
+# Stills are one picture per scene. Sequences run at 60/s.
 base = "armor-v5-led.toml"
 
 [profiles.first_still]
 bright = true
 robots = ["known"]
-sequence = 4
+sequence = 1
 frame_s = 0.5
 depth = 1.0
 [profiles.first_seq]
@@ -14,17 +14,6 @@ bright = true
 robots = ["known"]
 sequence = 16
 depth = 1.0
-[profiles.still]
-bright = true
-robots = ["known"]
-sequence = 4
-frame_s = 0.5
-depth = 0.25
-[profiles.still_dim]
-robots = ["known"]
-sequence = 4
-frame_s = 0.5
-depth = 0.25
 [profiles.seq]
 bright = true
 robots = ["known"]
@@ -37,21 +26,32 @@ depth = 0.25
 [profiles.long]
 bright = true
 robots = ["known"]
-sequence = 60
+sequence = 180
+depth = 0.25
+[profiles.still]
+bright = true
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 0.25
+[profiles.still_dim]
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
 depth = 0.25
 [profiles.check_known]
 hdri = "heldout"
 heldout = true
 bright = true
 robots = ["known"]
-sequence = 4
+sequence = 1
 frame_s = 0.5
 depth = 0.5
 [profiles.check_known_dim]
 hdri = "heldout"
 heldout = true
 robots = ["known"]
-sequence = 4
+sequence = 1
 frame_s = 0.5
 depth = 0.5
 [profiles.check_new]
@@ -59,14 +59,14 @@ hdri = "heldout"
 heldout = true
 bright = true
 robots = ["new"]
-sequence = 4
+sequence = 1
 frame_s = 0.5
 depth = 0.5
 [profiles.check_new_dim]
 hdri = "heldout"
 heldout = true
 robots = ["new"]
-sequence = 4
+sequence = 1
 frame_s = 0.5
 depth = 0.5
 [profiles.clip_known]
@@ -83,6 +83,20 @@ bright = true
 robots = ["new"]
 sequence = 120
 depth = 1.0
+[profiles.film_known]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 300
+depth = 1.0
+[profiles.film_new]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["new"]
+sequence = 300
+depth = 1.0
 
 [[splits]]
 name = "led_first_still"
@@ -97,67 +111,79 @@ count = 64
 seed = 6052
 
 [[splits]]
-name = "led_still"
-profile = "still"
-count = 7000
-seed = 6061
-
-[[splits]]
-name = "led_still_dim"
-profile = "still_dim"
-count = 3000
-seed = 6062
-
-[[splits]]
 name = "led_seq"
 profile = "seq"
-count = 7840
+count = 11200
 seed = 6063
 
 [[splits]]
 name = "led_seq_dim"
 profile = "seq_dim"
-count = 3360
+count = 4800
 seed = 6064
 
 [[splits]]
 name = "led_long"
 profile = "long"
-count = 3000
+count = 5400
 seed = 6065
+
+[[splits]]
+name = "led_still"
+profile = "still"
+count = 2800
+seed = 6061
+
+[[splits]]
+name = "led_still_dim"
+profile = "still_dim"
+count = 1200
+seed = 6062
 
 [[splits]]
 name = "led_check_known"
 profile = "check_known"
-count = 700
+count = 350
 seed = 6151
 
 [[splits]]
 name = "led_check_known_dim"
 profile = "check_known_dim"
-count = 300
+count = 150
 seed = 6152
 
 [[splits]]
 name = "led_check_new"
 profile = "check_new"
-count = 700
+count = 350
 seed = 6153
 
 [[splits]]
 name = "led_check_new_dim"
 profile = "check_new_dim"
-count = 300
+count = 150
 seed = 6154
 
 [[splits]]
 name = "led_clip_known"
 profile = "clip_known"
-count = 1800
+count = 1560
 seed = 6155
 
 [[splits]]
 name = "led_clip_new"
 profile = "clip_new"
-count = 1800
+count = 1560
 seed = 6156
+
+[[splits]]
+name = "led_film_known"
+profile = "film_known"
+count = 6000
+seed = 6157
+
+[[splits]]
+name = "led_film_new"
+profile = "film_new"
+count = 6000
+seed = 6158
