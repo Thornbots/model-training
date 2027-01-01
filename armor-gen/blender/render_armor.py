@@ -1986,9 +1986,9 @@ def any_class(rng, color, symbols):
 
 
 def loose_plates(rng, root):
-    """Lit panels with any symbol or number away from robots and towers: on a post, a box, a board, or a hand-held slab like a
-    phone. Front towards -y; returns width and depth."""
-    form = rng.choice(('post', 'box', 'board', 'slab', 'slab'))
+    """Lit panels with any symbol or number away from robots and towers: on a post, a box or a
+    board. Front towards -y; returns width and depth."""
+    form = rng.choice(('post', 'box', 'board'))
     dark = material('obj-plate-body', rng.choice(((0.006, 0.006, 0.007), (0.02, 0.02, 0.022), (0.07, 0.07, 0.075), (0.4, 0.4, 0.38), (0.25, 0.15, 0.07))), roughness=rng.uniform(0.15, 0.9))
     z, n = rng.uniform(0.25, 1.2), rng.choice((1, 2, 3)) if form == 'board' else 1
     step = rng.uniform(0.17, 0.4)
@@ -2002,7 +2002,7 @@ def loose_plates(rng, root):
     for i in range(n):
         color = rng.randrange(2)
         cls, identity = any_class(rng, color, 0.65)
-        loose = form in ('post', 'slab')
+        loose = form == 'post'
         hold = empty('obj-plate-hold', root, ((i - (n - 1) / 2) * step, -0.03, z), (0, 0, -math.pi / 2 + (rng.uniform(-0.5, 0.5) if loose else 0)))
         hold['own_class'] = True
         turn = (rng.uniform(-0.45, 0.45) if loose else rng.uniform(-0.05, 0.05), rng.uniform(-0.4, 0.4) if loose else 0.0, 0.0)
@@ -2012,17 +2012,6 @@ def loose_plates(rng, root):
         note_item(empty('obj-plate-aim', hold, (0, 0, 0), (0, 0, math.pi / 2)), 'plate', ('blue', 'red')[color], (0, 0, 0), 0.131)
         if form == 'post':
             cylinder('obj-plate-post', (0, 0.03, z / 2), 0.012, z, prop_mats['metal_rack'], root)
-        if form != 'slab':
-            continue
-        # A dark slab behind the panel, and a hand: an arm from below and fingers over the slab's edge.
-        grip = empty('obj-plate-grip', hold, (0, 0, 0), turn)
-        sw, sh, drop = rng.uniform(0.15, 0.22), rng.uniform(0.24, 0.42), rng.uniform(-0.08, 0.08)
-        boxes('obj-slab', [((-0.045, 0, drop), (0.02, sw, sh), 0)], [dark], grip)
-        skin = material('obj-skin', rng.choice(((0.55, 0.30, 0.20), (0.35, 0.18, 0.10), (0.12, 0.055, 0.03), (0.65, 0.42, 0.32))), roughness=0.6)
-        cylinder('obj-arm', (-0.08, 0, drop - sh / 2 - 0.14), 0.035, 0.36, skin, grip)
-        for k in range(rng.randint(2, 4)):
-            side, reach = rng.choice((-1, 1)), rng.uniform(0.02, 0.06)
-            cylinder('obj-finger', (0.012, side * (sw / 2 - reach / 2), drop - sh * rng.uniform(0.1, 0.4)), 0.010, reach + 0.05, skin, grip, rotation=(math.pi / 2 + rng.uniform(-0.4, 0.4), 0, 0))
     return w, 0.12
 
 
