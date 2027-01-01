@@ -1,0 +1,299 @@
+# Pre-2027 armor panels (printed number between two light bars) in armor_v5.toml's scenes and light.
+base = "armor_v5.toml"
+remove = ["geometry.led_panel", "face_sets.led", "render.face_mix"]
+
+[geometry]
+light_bar_spacing_m = 0.131    # AM02 CAD: centres of the lit faces
+light_bar_length_m = 0.055
+light_bar_width_m = 0.0062    # the lit part: the plate covers the inner 5 mm of the CAD's 12 mm bars
+light_bar_depth_m = 0.012
+light_bar_front_m = -0.0027    # AM02 CAD: the bars sit in the plate's side notches
+light_bar_outline_m = [[0.0624, -0.0234], [0.0669, -0.0279], [0.0686, -0.0257], [0.0686, 0.0257], [0.0669, 0.0279], [0.0624, 0.0234]]
+plate_width_m = 0.135
+plate_thickness_m = 0.003
+face_width_m = 0.1186          # the sticker files' own aspect, 1.078
+face_height_m = 0.110
+face_offset_m = 0.002
+label_box_half_height_m = 0.048
+
+[geometry.frame_cad]
+obj = "${ARMOR_ASSETS}/CAD/AM02.obj"
+axes = ["z", "y", "x"]
+offset_mm = [45.0, -64.0, 7.907]
+fit_bar_spacing_m = 0.131      # not stretched
+skip_objects = ["Solid002", "Solid003"]
+
+[geometry.sticker_panel]
+bar_strength = [1.5, 40.0]
+bar_front_m = [-0.0027, 0.0]    # CAD recess to flush: matches how real far bars dim with angle
+
+[face_sets.sticker]
+dir = "${ARMOR_ASSETS}/image"
+style = "printed"
+[face_sets.sticker.images]
+hero = "1.png"
+engineer = "2.png"
+infantry = "3.png"
+sentry = "Sentry.png"
+
+[render]
+face_mix = { sticker = 1.0 }
+
+[[classes]]
+id = 0
+name = "blue_1"
+team = "blue"
+robot = "hero"
+
+[[classes]]
+id = 1
+name = "blue_2"
+team = "blue"
+robot = "engineer"
+
+[[classes]]
+id = 2
+name = "blue_3"
+team = "blue"
+robot = "infantry"
+
+[[classes]]
+id = 3
+name = "blue_sentry"
+team = "blue"
+robot = "sentry"
+
+[[classes]]
+id = 4
+name = "red_1"
+team = "red"
+robot = "hero"
+
+[[classes]]
+id = 5
+name = "red_2"
+team = "red"
+robot = "engineer"
+
+[[classes]]
+id = 6
+name = "red_3"
+team = "red"
+robot = "infantry"
+
+[[classes]]
+id = 7
+name = "red_sentry"
+team = "red"
+robot = "sentry"
+
+# New seeds, except the gate: it shows the same scenes as the v4 gate.
+
+[[splits]]
+name = "old_std"
+profile = "std"
+count = 3000
+seed = 5101
+
+[[splits]]
+name = "old_bright"
+profile = "bright"
+count = 1700
+seed = 5102
+
+[[splits]]
+name = "old_hard"
+profile = "hard"
+count = 1700
+seed = 5103
+
+[[splits]]
+name = "old_bright_hard"
+profile = "bright_hard"
+count = 1700
+seed = 5104
+
+[[splits]]
+name = "old_neg"
+profile = "neg"
+count = 1000
+seed = 5105
+
+[[splits]]
+name = "old_far"
+profile = "x_far"
+count = 1700
+seed = 5202
+
+[[splits]]
+name = "old_steep"
+profile = "x_steep"
+count = 1500
+seed = 5203
+
+[[splits]]
+name = "old_confuse"
+profile = "x_confuse"
+count = 1200
+seed = 5204
+
+[[splits]]
+name = "old_match_hard"
+profile = "x_match_hard"
+count = 3000
+seed = 5205
+
+[[splits]]
+name = "old_objects"
+profile = "x_objects"
+count = 400
+seed = 5208
+
+[[splits]]
+name = "old_val"
+profile = "val"
+count = 800
+seed = 5106
+
+[[splits]]
+name = "old_val_hard"
+profile = "match_hard_heldout"
+count = 400
+seed = 5206
+
+[[splits]]
+name = "old_gate"
+profile = "gate"
+count = 1500
+seed = 4107
+
+[[splits]]
+name = "old_gate_hard"
+profile = "match_hard_heldout"
+count = 800
+seed = 5207
+
+[[splits]]
+name = "old_test_std"
+profile = "std"
+count = 340
+seed = 5300
+
+[[splits]]
+name = "old_test_bright"
+profile = "bright"
+count = 340
+seed = 5301
+
+[[splits]]
+name = "old_test_hard"
+profile = "hard"
+count = 340
+seed = 5302
+
+[[splits]]
+name = "old_test_bright_hard"
+profile = "bright_hard"
+count = 340
+seed = 5303
+
+[[splits]]
+name = "old_test_neg"
+profile = "neg"
+count = 140
+seed = 5304
+
+# Second round, 40,000 images: the CAD's own bar spacing and shape, and more of what the first model misread.
+
+[profiles.x_read]                # numbers 12 to 30 px wide, many at 40 to 70 degrees, in normal light
+bright = true
+distance_bands = [[0.15, 1.2, 2.5], [1.0, 2.5, 6.0]]
+orbit_bands = [[0.15, 1.1, 2.5], [1.0, 2.5, 6.0]]
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+[profiles.x_threes]              # the same with more 3s, the most misread number
+bright = true
+distance_bands = [[0.15, 1.2, 2.5], [1.0, 2.5, 6.0]]
+orbit_bands = [[0.15, 1.1, 2.5], [1.0, 2.5, 6.0]]
+rig_share = 0.35
+rig_yaw_jitter_rad = 1.10
+rig_pitch_jitter_rad = 0.35
+favour_classes = [2, 6]
+
+[[splits]]
+name = "old2_std"
+profile = "std"
+count = 4000
+seed = 5401
+
+[[splits]]
+name = "old2_bright"
+profile = "bright"
+count = 3000
+seed = 5402
+
+[[splits]]
+name = "old2_hard"
+profile = "hard"
+count = 3000
+seed = 5403
+
+[[splits]]
+name = "old2_bright_hard"
+profile = "bright_hard"
+count = 3000
+seed = 5404
+
+[[splits]]
+name = "old2_neg"
+profile = "neg"
+count = 1000
+seed = 5405
+
+[[splits]]
+name = "old2_far"
+profile = "x_far"
+count = 4000
+seed = 5406
+
+[[splits]]
+name = "old2_steep"
+profile = "x_steep"
+count = 5000
+seed = 5407
+
+[[splits]]
+name = "old2_read"
+profile = "x_read"
+count = 8000
+seed = 5408
+
+[[splits]]
+name = "old2_threes"
+profile = "x_threes"
+count = 2000
+seed = 5409
+
+[[splits]]
+name = "old2_match_hard"
+profile = "x_match_hard"
+count = 6000
+seed = 5410
+
+[[splits]]
+name = "old2_confuse"
+profile = "x_confuse"
+count = 1000
+seed = 5411
+
+# Screens with text and plain red signs by the wall: taken for panels in real photos, and the sentry can meet them.
+[profiles.x_signs]
+bright = true
+objects = true
+signs = true
+[[splits]]
+name = "old2_signs"
+profile = "x_signs"
+count = 1500
+seed = 5420

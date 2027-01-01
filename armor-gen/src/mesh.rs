@@ -75,11 +75,36 @@ pub fn face_quad(g: &Geometry) -> Mesh {
     }
 }
 
-/// Light bar boxes, left then right; front surface at z = light_bar_depth_m.
+/// Prism over a convex polygon (counter-clockwise from the front) between two depths, flat shaded.
+fn prism(outline: &[[f64; 2]], back: f64, front: f64) -> Mesh {
+    let mut m = Mesh::default();
+    let mut fan = |ring: Vec<V3>| {
+        let base = m.positions.len() as u32;
+        m.positions.extend(ring.iter().map(|p| f(*p)));
+        for i in 1..ring.len() as u32 - 1 {
+            m.indices.extend([base, base + i, base + i + 1]);
+        }
+    };
+    let at = |p: &[f64; 2], z: f64| [p[0], p[1], z];
+    fan(outline.iter().map(|p| at(p, front)).collect());
+    fan(outline.iter().rev().map(|p| at(p, back)).collect());
+    for (i, a) in outline.iter().enumerate() {
+        let b = &outline[(i + 1) % outline.len()];
+        fan(vec![at(a, back), at(b, back), at(b, front), at(a, front)]);
+    }
+    m
+}
+
+/// Light bars, left then right: boxes or the lit outline; front surface at z = light_bar_front_m, or their depth.
 pub fn light_bars(g: &Geometry) -> [Mesh; 2] {
     let size = [g.light_bar_width_m, g.light_bar_length_m, g.light_bar_depth_m];
-    let z = g.light_bar_depth_m / 2.0;
+    let z = g.light_bar_front_m.unwrap_or(g.light_bar_depth_m) - g.light_bar_depth_m / 2.0;
     let x = g.light_bar_spacing_m / 2.0;
+    if let Some(right) = &g.light_bar_outline_m {
+        let left: Vec<_> = right.iter().rev().map(|p| [-p[0], p[1]]).collect();
+        let front = z + g.light_bar_depth_m / 2.0;
+        return [&left, right].map(|o| prism(o, front - g.light_bar_depth_m, front));
+    }
     [cuboid([-x, 0.0, z], size), cuboid([x, 0.0, z], size)]
 }
 
@@ -168,9 +193,12 @@ pub fn load_frame_cad(path: &Path, cad: &FrameCad, g: &Geometry) -> Result<Mesh>
     let axes = [axis_index(&cad.axes[0])?, axis_index(&cad.axes[1])?, axis_index(&cad.axes[2])?];
     let sx = g.light_bar_spacing_m / cad.fit_bar_spacing_m;
     let mut m = Mesh::default();
+    let mut skip = false;
     for line in text.lines() {
         let mut it = line.split_whitespace();
         match it.next() {
+            Some("o" | "g") => skip = it.next().is_some_and(|name| cad.skip_objects.iter().any(|s| s == name)),
+            Some("f") if skip => {}
             Some("v") => {
                 let v: Vec<f64> = it.take(3).map(|s| s.parse::<f64>()).collect::<Result<_, _>>()?;
                 if v.len() != 3 {

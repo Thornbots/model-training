@@ -78,6 +78,9 @@ struct Camera {
     up_degrees: f64,
 }
 
+/// Old light bars, spacing and length: what `--corners bars` puts on LED panels.
+pub const OLD_BARS_M: (f64, f64) = (0.131, 0.055);
+
 /// What a split must satisfy.
 pub struct Rules {
     pub spacing_m: f64,
@@ -90,19 +93,10 @@ pub struct Rules {
 
 impl Rules {
     pub fn new(cfg: &Config, tolerance_px: f64) -> Result<Self> {
-        let mut classes: Vec<_> = cfg.classes.iter().collect();
-        classes.sort_by_key(|c| c.id);
-        let patterns = match cfg.face_sets.iter().find(|(_, s)| s.style == "led") {
-            Some((set, _)) => classes
-                .iter()
-                .map(|c| cfg.face_name(set, c).map(String::from))
-                .collect::<Result<_>>()?,
-            None => vec![],
-        };
         Ok(Rules {
             spacing_m: cfg.geometry.light_bar_spacing_m,
             length_m: cfg.geometry.light_bar_length_m,
-            patterns,
+            patterns: cfg.patterns()?,
             num_classes: cfg.classes.len() as u32,
             tolerance_px,
         })
