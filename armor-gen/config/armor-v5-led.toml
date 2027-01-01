@@ -632,6 +632,27 @@ distance_bands = [[1.0, 2.5, 5.0]]
 motion_blur_p = 0.35
 motion_blur_scale = 1.8
 reach = [[0.20, 60.0, 75.0, 0.7, 4.0], [0.25, 75.0, 80.0, 0.7, 4.0], [0.35, 80.0, 85.0, 0.7, 4.0], [0.20, 85.0, 87.0, 0.7, 4.0]]
+[profiles.x8_edge]               # almost edge-on, many within 1 m: past 88 degrees nothing is left to read
+bright = true
+hard = true
+symbols = 0.35
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+label_turn = 88.0
+label_min_px = 1.0
+distance_bands = [[1.0, 2.5, 5.0]]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+reach = [[0.15, 70.0, 80.0, 0.5, 1.0], [0.22, 80.0, 87.0, 0.5, 0.8], [0.20, 85.0, 88.0, 0.5, 1.1], [0.28, 85.0, 88.0, 1.1, 2.5], [0.15, 85.0, 88.0, 2.5, 4.5]]
+[profiles.edge_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+label_turn = 88.0
+label_min_px = 1.0
+distance_bands = [[1.0, 2.5, 5.0]]
+reach = [[0.25, 75.0, 85.0, 0.5, 1.0], [0.25, 85.0, 88.0, 0.5, 1.0], [0.30, 85.0, 88.0, 1.0, 2.5], [0.20, 85.0, 88.0, 2.5, 4.5]]
 [profiles.x7_small]              # turned up to 60 degrees, 3 to 8 m away
 bright = true
 hard = true
@@ -723,3 +744,13 @@ name = "fin_marks"
 profile = "marks_heldout"
 count = 800
 seed = 4608
+[[splits]]
+name = "x8_edge"
+profile = "x8_edge"
+count = 6000
+seed = 4525
+[[splits]]
+name = "test_edge"
+profile = "edge_heldout"
+count = 800
+seed = 4524
