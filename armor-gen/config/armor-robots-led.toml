@@ -113,31 +113,31 @@ seed = 6052
 [[splits]]
 name = "led_seq"
 profile = "seq"
-count = 11200
+count = 25600
 seed = 6063
 
 [[splits]]
 name = "led_seq_dim"
 profile = "seq_dim"
-count = 4800
+count = 6400
 seed = 6064
 
 [[splits]]
 name = "led_long"
 profile = "long"
-count = 5400
+count = 18000
 seed = 6065
 
 [[splits]]
 name = "led_still"
 profile = "still"
-count = 2800
+count = 1200
 seed = 6061
 
 [[splits]]
 name = "led_still_dim"
 profile = "still_dim"
-count = 1200
+count = 300
 seed = 6062
 
 [[splits]]

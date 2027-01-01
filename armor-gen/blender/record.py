@@ -8,6 +8,10 @@ top left pixel). T_a_b maps points of frame b into frame a.
          (tilted with the robot on a ramp).
   panel  Origin at the middle of the module's front surface, x right and y up as its number reads, +z the outward normal.
 Panels are always front, left, back, right by the body. Corners are the light bars' ends TL TR BR BL.
+A panel's visible_share is the seen share of its window, 0 from 90 degrees on. bars_visible is the seen share of each light
+bar's camera side, left and right, at any angle; it stays under about 0.5 because the frame covers the rest. An old panel's
+bars still show as a strip well past 90 degrees, on some robots to 140. bars_px2 is the picture area of what is seen of both.
+An unlit panel has them too.
 state14 is armor_tracker.hpp's order with the front panel as the tracked one: position (3) of the centre at the panels'
 middle height, velocity (3), acceleration (3), yaw of the front panel's direction, spin, its radius, dz, the other radius.
 The front and back panels are at z + dz, the left and right ones at z - dz.
@@ -110,7 +114,7 @@ def outline(bot, scene, graph, cam_inv, k, w, h, belongs, n=22):
     return seen / whole if whole else 0.0, [round(q, 2) for q in box]
 
 
-def robot_entry(bot, cam, scene, graph, k, w, h, belongs, view, labelled, ends, box_local):
+def robot_entry(bot, cam, scene, graph, k, w, h, belongs, view, labelled, ends, box_local, bars):
     """One robot's record. view(panel) is its visible share; labelled(panel) tells if it has a YOLO label."""
     frame, inv, cam_inv = robot_frame(bot), robot_frame(bot).inverted(), cam.matrix_world.inverted()
     share, whole = outline(bot, scene, graph, cam_inv, k, w, h, belongs)
@@ -137,10 +141,12 @@ def robot_entry(bot, cam, scene, graph, k, w, h, belongs, view, labelled, ends, 
         local = [inv @ m @ p for p in ends(panel)]
         box = [pixel(m @ p) for p in box_local]
         box = None if None in box else [min(p[0] for p in box), min(p[1] for p in box), max(p[0] for p in box), max(p[1] for p in box)]
+        lit_bars, bars_px2 = bars(panel)
         out['panels'].append(dict(
             side=side, T_robot_panel=rows(inv @ rigid(m)), corners_robot=rows(local, 6), corners_px=[pixel(m @ p) for p in ends(panel)],
             size=[round((local[1] - local[0]).length, 5), round((local[3] - local[0]).length, 5)], distance=round(to_cam.length, 4), turn=round(math.acos(facing), 5),
-            box=box, box_width=None if box is None else round(box[2] - box[0], 2), visible_share=round(view(panel), 3) if facing > 0 else 0.0, labelled=labelled(panel)))
+            box=box, box_width=None if box is None else round(box[2] - box[0], 2), visible_share=round(view(panel), 3) if facing > 0 else 0.0,
+            bars_visible=lit_bars, bars_px2=bars_px2, labelled=labelled(panel)))
     return out
 
 

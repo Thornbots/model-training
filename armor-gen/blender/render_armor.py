@@ -951,7 +951,7 @@ def scene_record(pending, truth, img_w, img_h, hfov):
     out = dict(schema=record.SCHEMA, split=SPLIT['name'], index=index, width=img_w, height=img_h,
                camera=dict(K=dict(zip(('fx', 'fy', 'cx', 'cy'), (round(v, 5) for v in k))), distortion=None, T_world_cam=record.rows(cam.matrix_world @ record.CV), velocity_world=None, spin_cam=None),
                exposure_s=EXPOSURE_S if s.render.use_motion_blur else 0.0,
-               robots=[record.robot_entry(b, cam, s, graph, k, img_w, img_h, belongs_to, view, lambda q: labelled(q, truth), bar_ends, BOX_LOCAL) for b in bots if not b['root'].hide_render])
+               robots=[record.robot_entry(b, cam, s, graph, k, img_w, img_h, belongs_to, view, lambda q: labelled(q, truth), bar_ends, BOX_LOCAL, lambda q: bars_view(q, graph, k, img_w, img_h)) for b in bots if not b['root'].hide_render])
     towers = {}
     for root, cls, color, _, _, _, panel in pending:
         if root not in [b['root'] for b in bots]:
@@ -1169,6 +1169,51 @@ def window_view(panel, depsgraph, img_w, img_h):
     share = len(seen) / (nx * ny)
     xs, ys = [q[2] for q in seen], [q[3] for q in seen]
     return share, share * per_mm2 * 4 * SEEN_X * SEEN_Y, [min(xs), min(ys), max(xs), max(ys)]
+
+
+bar_spots = {}
+
+
+def bar_surface(mesh):
+    """Points spread over a light bar's surface: (place, normal, area each stands for), in its own frame."""
+    if mesh.name not in bar_spots:
+        mesh.calc_loop_triangles()
+        spots = []
+        for t in mesh.loop_triangles:
+            p, q, r = (mesh.vertices[i].co for i in t.vertices)
+            n = max(1, min(6, round(max((q - p).length, (r - q).length, (p - r).length) / 0.008)))
+            cells = [(i + 1 / 3 + k / 3, j + 1 / 3 + k / 3) for i in range(n) for j in range(n - i) for k in (0, 1) if i + j + k < n]
+            spots += [(p + (q - p) * (u / n) + (r - p) * (v / n), t.normal.copy(), t.area / len(cells)) for u, v in cells]
+        bar_spots[mesh.name] = spots
+    return bar_spots[mesh.name]
+
+
+def bars_view(panel, depsgraph, k, img_w, img_h):
+    """Share of each lit bar's camera side that is seen, left and right, and the pixels seen of both. Works past 90 degrees,
+    where an old panel's bars still show from the side."""
+    if LED:
+        places = [(panel, [(Vector((x, SEEN_Y * (j / 6 - 1), 0.001)), Vector((0, 0, 1)), 2 * SEEN_Y * 0.00643 / 13) for j in range(13)]) for x in (-SEEN_X, SEEN_X)]
+    else:
+        places = sorted(((o, bar_surface(o.data)) for o in panel.children if o.name.startswith('bar')), key=lambda q: sum(c[0].x for c in q[1]))
+    shares, pixels, eye = [], 0.0, cam.matrix_world.translation
+    for obj, spots in places:
+        m, turn, whole, seen = obj.matrix_world, obj.matrix_world.to_3x3(), 0.0, 0.0
+        for at, normal, area in spots:
+            p, n = m @ at, (turn @ normal).normalized()
+            ray = p - eye
+            d = ray.length
+            size = -n.dot(ray) / d * area * k[0] * k[1] / d ** 2
+            if size <= 0:
+                continue
+            whole += size
+            if camera_point(p)[2] <= 0.05:
+                continue
+            x, y = project(p, img_w, img_h)
+            if 0 <= x < img_w and 0 <= y < img_h and not s.ray_cast(depsgraph, eye, ray / d, distance=d - 0.0006)[0]:
+                seen += size
+        shares.append(round(seen / whole, 3) if whole else 0.0)
+        pixels += seen
+    return shares, round(pixels, 2)
 
 
 def add_left_out(pending, labels, truth, img_w, img_h):
