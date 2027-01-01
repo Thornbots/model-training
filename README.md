@@ -129,3 +129,8 @@ The noise command modifies the rendered JPEGs in place; rerender before running
 it again. The overlay command writes the first six nonempty examples. Keep
 rendered datasets outside git, and set `synthetic/config/data.yaml`'s `path` to
 a suitably split dataset before training.
+
+## Licence
+
+[AGPL 3.0](LICENSE), because the training code builds on
+[Ultralytics YOLO](https://github.com/ultralytics/ultralytics), which uses it.
