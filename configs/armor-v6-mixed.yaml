@@ -48,5 +48,5 @@ augmentation:
     p_vignette: 0.10
     p_speckle: 0.04
 
-export: {input: [1, 3, 960, 960], output: [1, 300, 18]}
+export: {input: [1, 3, 544, 960], backup_input: [1, 3, 960, 960], output: [1, 300, 18]}   # height, width
 confidence: 0.25                # provisional; the rule for the final one is in docs/armor-v6.md

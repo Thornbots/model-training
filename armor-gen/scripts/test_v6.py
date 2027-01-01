@@ -1,5 +1,6 @@
 """python -m unittest test_v6 (from this folder): the rules that decide v6's scores and labels"""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ import cv2
 import numpy as np
 
 from build_v6_set import bar_corners, use_of
+from eval_gate import infer
 from score_v6 import COUNTS, count, dedupe, difference, find_rows, load, match, metrics, score_set, verdict
 
 NONE = np.zeros((0, 4))
@@ -16,6 +18,45 @@ NONE = np.zeros((0, 4))
 def det(x, conf=0.9, cls=1, width=20, shift=0.0):
     corners = [x, 0, 1, x + width, 0, 1, x + width, 20, 1, x, 20, 1]
     return [x + shift, 0, x + shift + width, 20, conf, cls] + corners
+
+
+class Spot:
+    """Stands in for the ONNX session: reports one panel at the white square in the picture it is given."""
+
+    def run(self, _, feed):
+        self.seen = feed['images'][0]
+        y, x = np.nonzero(self.seen[0] > 0.5)
+        x0, y0, x1, y1 = x.min(), y.min(), x.max() + 1, y.max() + 1
+        out = np.zeros((1, 300, 18), np.float32)
+        out[0, 0] = [x0, y0, x1, y1, 0.9, 1, x0, y0, 1, x1, y0, 1, x1, y1, 1, x0, y1, 1]
+        return [out]
+
+
+class InputSize(unittest.TestCase):
+    def test_boxes_and_corners_map_back(self):
+        # A 16:9 picture gets 2 black rows above and below at 960x544, and 210 at 960x960.
+        for (h, w), (in_h, in_w), rows, columns in (((720, 1280), (544, 960), 2, 0), ((540, 960), (544, 960), 2, 0),
+                                                    ((720, 1280), (960, 960), 210, 0), ((480, 640), (544, 960), 0, 117)):
+            image = np.zeros((h, w, 3), np.uint8)
+            image[:] = 60
+            image[100:160, 200:320] = 255
+            spot = Spot()
+            got = infer(spot, image, in_h, in_w)[0]
+            lit = spot.seen[0] > 0
+            self.assertEqual((int(lit.any(1).argmax()), int(lit.any(0).argmax())), (rows, columns))
+            np.testing.assert_allclose(got[:4], [200, 100, 320, 160], atol=1.5)
+            np.testing.assert_allclose(got[6:18].reshape(4, 3)[:, :2], [[200, 100], [320, 100], [320, 160], [200, 160]], atol=1.5)
+
+    def test_val_report_pads_the_same(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'train'))
+        try:
+            from val_report import ValReport
+        except ImportError as e:
+            self.skipTest(str(e))
+        for shape, rows in (((544, 960), 2), ((960, 960), 210)):
+            canvas, scale, px, py = ValReport.letterbox(np.full((720, 1280, 3), 255, np.uint8), *shape)
+            self.assertEqual((canvas.shape[:2], scale, px, py), (shape, 0.75, 0, rows))
+            self.assertEqual(int(canvas.any((1, 2)).sum()), 540)
 
 
 class Scoring(unittest.TestCase):

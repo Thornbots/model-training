@@ -9,7 +9,11 @@ are recorded in [armor-v6-mixed.yaml](../configs/armor-v6-mixed.yaml).
 - **Classes:** eight, as in v5. The old 2 shares a slot with the LED 4, the old sentry with the LED 7.
 - **Corners:** the four light bar ends, 0.131 × 0.055 m apart. LED panels are labelled where those ends would be, so the
   robot needs one panel size. See [Old panels beside LED ones](../armor-gen/README.md#old-panels-beside-led-ones).
-- **Output:** `[1,3,960,960]` to `[1,300,18]`, the same as v5.
+- **Input on the robot:** 960x544 (width x height), `[1,3,544,960]`. A 960x960 file, `[1,3,960,960]`, is the backup. Both
+  give `[1,300,18]`, as v5 does. A 16:9 camera image has the same scale in both; only the black rows above and below
+  differ, 2 or 210.
+- **Training** already uses 960x544 pictures. The scores in this document so far are from 960x960 files. The final pass
+  or fail and the confidence come from the 960x544 file.
 
 ## Data
 
@@ -158,4 +162,5 @@ score_v6.py accept ../config/armor-v6-limits.json sets detections new
 
 No red panel may be read as blue, or the other way round. The 16-bit check must pass.
 
-v3 is the comparison for old panels. v4 is not compared: its weights were not at hand when this started.
+v3 and v5 are scored at the size each was released in: 832x832 and 960x960. v3 is the comparison for old panels. v4 is
+not compared: its weights were not at hand when this started.

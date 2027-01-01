@@ -1,6 +1,6 @@
 """Val report for the LED panel model, with the gate's matching rules (class-agnostic IoU >= 0.5) at conf 0.25.
 
-Runs in the training process on the EMA weights, or alone: val_report.py WEIGHTS LIST OUT_DIR, which also
+Runs in the training process on the EMA weights, or alone: val_report.py WEIGHTS LIST OUT_DIR [H W], which also
 draws every failure (missed, wrong class, false alarm) to OUT_DIR/fail_*.jpg. truth/ is optional, so real frames work.
 Prints and appends one JSON line per call and draws the same 3 to 8 m val images each time.
 """
@@ -15,7 +15,7 @@ import torch
 NAMES = ['b1', 'b4', 'b3', 'b7', 'r1', 'r4', 'r3', 'r7']
 DIST = ((0, 2), (2, 4), (4, 6), (6, 8), (8, 99))
 ANGLE = ((0, 30), (30, 50), (50, 65), (65, 90))
-IN_H, IN_W = 960, 960  # the robot's static ONNX input
+IN_H, IN_W = 960, 960  # v5's exported input; pass shape=(544, 960) for v6 on the robot
 
 
 def read_list(p):
@@ -68,7 +68,8 @@ def load_truth(ip, w, h):
 
 
 class ValReport:
-    def __init__(self, val_list, out, device='cuda:0', batch=8, conf=0.25):
+    def __init__(self, val_list, out, device='cuda:0', batch=8, conf=0.25, shape=(IN_H, IN_W)):
+        self.shape = shape
         self.imgs, self.out, self.dev, self.bs, self.conf = read_list(val_list), Path(out), device, batch, conf
         self.ignore = {}  # optional ignore/NAME.txt: unlabelled real panels, neither right nor wrong
         self.truth, self.fails = {}, None  # set fails to [] to collect failure crops
@@ -84,12 +85,12 @@ class ValReport:
         self.show = far[::max(1, len(far) // 9)][:9]
 
     @staticmethod
-    def letterbox(im):
+    def letterbox(im, in_h=IN_H, in_w=IN_W):
         h, w = im.shape[:2]
-        s = min(IN_W / w, IN_H / h)
+        s = min(in_w / w, in_h / h)
         rw, rh = round(w * s), round(h * s)
-        px, py = (IN_W - rw) // 2, (IN_H - rh) // 2
-        c = np.zeros((IN_H, IN_W, 3), np.uint8)
+        px, py = (in_w - rw) // 2, (in_h - rh) // 2
+        c = np.zeros((in_h, in_w, 3), np.uint8)
         c[py:py + rh, px:px + rw] = im if (rw, rh) == (w, h) else cv2.resize(im, (rw, rh), interpolation=cv2.INTER_LINEAR)
         return c, s, px, py
 
@@ -98,7 +99,7 @@ class ValReport:
         for i in range(0, len(self.imgs), self.bs):
             part = self.imgs[i:i + self.bs]
             raw = [cv2.imread(str(p)) for p in part]
-            lb = [self.letterbox(im) for im in raw]
+            lb = [self.letterbox(im, *self.shape) for im in raw]
             x = torch.from_numpy(np.stack([l[0][..., ::-1].transpose(2, 0, 1) for l in lb]).copy()).to(self.dev).float() / 255
             with torch.autocast('cuda', enabled=str(self.dev).startswith('cuda')):
                 y = model(x)
@@ -277,7 +278,7 @@ if __name__ == '__main__':
     o = Path(sys.argv[3])
     o.mkdir(parents=True, exist_ok=True)
     dev = 'cuda:0' if torch.cuda.is_available() else 'cpu'
-    r = ValReport(sys.argv[2], o, dev)
+    r = ValReport(sys.argv[2], o, dev, shape=tuple(map(int, sys.argv[4:6])) or (IN_H, IN_W))
     r.fails = []
     print(json.dumps(r.run(YOLO(sys.argv[1]).model.to(dev).float(), 0)))
     for i in range(0, len(r.fails), 12):
