@@ -86,8 +86,11 @@ MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
 TILES = PROFILE.get('tiles', False)
+MARKS = PROFILE.get('marks', False)
 STRUCTURES = PROFILE.get('structures', False)
 SYMBOLS = PROFILE.get('symbols') or 0.0  # share of lit robots and loose plates that carry a base or outpost symbol instead of a number
+TURN_COS = math.cos(math.radians(PROFILE['label_turn'])) if PROFILE.get('label_turn') else 0.05  # label panels turned up to this (0.05: 87.1 degrees)
+TURN_MIN_PX = PROFILE.get('label_min_px') or 5.0  # and at least this wide and tall
 REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
@@ -971,7 +974,7 @@ def evaluate_pending(pending, img_w, img_h):
             continue
         normal = (panel.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
         to_cam = cam.location - pos
-        if to_cam.length <= 0.12 or normal.dot(to_cam.normalized()) <= 0.05:
+        if to_cam.length <= 0.12 or normal.dot(to_cam.normalized()) <= TURN_COS:
             continue
         pts = [panel.matrix_world @ k for k in bar_ends(panel)]
         pts_cam = [camera_point(point) for point in pts]
@@ -1007,7 +1010,7 @@ def evaluate_pending(pending, img_w, img_h):
         x0, x1 = max(0.0, min(xs)), min(float(img_w), max(xs))
         y0, y1 = max(0.0, min(ys)), min(float(img_h), max(ys))
         vis_area = max(0.0, x1 - x0) * max(0.0, y1 - y0)
-        if x1 - x0 < 5.0 or y1 - y0 < 5.0 or vis_area < 0.34 * raw_area:
+        if x1 - x0 < TURN_MIN_PX or y1 - y0 < TURN_MIN_PX or vis_area < 0.34 * raw_area:
             if partial_clip:
                 clipped_actors.append(actor_root)
             continue
@@ -1843,11 +1846,13 @@ def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
     if kind == 'sign':
-        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('base', 'base', 'outpost', 'outpost') * STRUCTURES + ('plates',) * 6 * (STRUCTURES and SYMBOLS > 0))
+        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('marks',) * 10 * MARKS + ('base', 'base', 'outpost', 'outpost') * STRUCTURES + ('plates',) * 6 * (STRUCTURES and SYMBOLS > 0))
         if kind == 'plates':
             return root, *loose_plates(rng, root)
         if kind in ('base', 'outpost'):
             return root, *tower(rng, root, kind)
+        if kind == 'marks':
+            return root, marks(rng, root), 0.4
         return root, letter_tile(rng, root) if kind == 'tile' else sign(rng, root, kind), 0.3
     if kind == 'shelf':
         w, d, gap, n = rng.uniform(0.8, 1.6), rng.uniform(0.34, 0.5), rng.uniform(0.30, 0.46), rng.randint(2, 4)
@@ -1976,6 +1981,55 @@ def letter_tile(rng, root):
                 parts.append((((sum(m.span()) / 2 - 2.5) * cell, -0.004, (3 - r) * cell * 0.9), ((m.end() - m.start()) * cell, 0.002, cell * 0.9), 1))
         o = boxes('obj-tile', parts, mats, root, (-w / 2 + gap + side / 2 + i * (side + gap), -0.001, z))
         note_item(o, 'tile', 'red' if red else 'blue', (0, -0.006, 0), side)
+    return w
+
+
+def marks(rng, root):
+    """Plain marks a model can take for a base, an outpost or a thin panel, never labelled: round and square stickers, rings,
+    simple logos, indicator lights and thin lit strips on a dark box, board or post. Front towards -y; returns the width."""
+    form = rng.choice(('box', 'board', 'board', 'post'))
+    w = {'box': rng.uniform(0.25, 0.7), 'board': rng.uniform(0.5, 1.8), 'post': rng.uniform(0.08, 0.16)}[form]
+    h = rng.uniform(0.3, 0.9) if form == 'box' else rng.uniform(0.6, 1.6)
+    v = rng.choice((0.008, 0.02, 0.05, 0.05, 0.3))
+    body = material('obj-mark-body', (v, v, v * rng.uniform(0.9, 1.3)), roughness=rng.uniform(0.25, 0.9))
+    boxes('obj-mark-body', [((0, 0.2 if form == 'box' else 0.03, h / 2), (w, 0.4 if form == 'box' else 0.05, h), 0)], [body], root)
+    tones = dict(red=((0.65, 0.02, 0.02), (0.85, 0.10, 0.04)), blue=((0.01, 0.10, 0.55), (0.03, 0.20, 0.80)), cyan=((0.02, 0.55, 0.75), (0.15, 0.75, 0.85)))
+    front = 0.0 if form == 'box' else 0.005
+    for _ in range(rng.randint(1, 2) if form == 'post' else rng.randint(1, 5)):
+        family = rng.choice(('red', 'blue', 'cyan'))
+        glow = math.exp(rng.uniform(math.log(0.5), math.log(25))) if rng.random() < 0.45 else 0.0
+        tone = tuple(min(0.95, c * rng.uniform(0.8, 1.2)) for c in rng.choice(tones[family]))
+        white = rng.random() < 0.15 and not glow
+        mats = [material('obj-mark', (0.8, 0.8, 0.78) if white else tone, roughness=0.5, **(dict(emission=glow) if glow else {})),
+                material('obj-mark-ink', rng.choice(((0.85, 0.85, 0.82), (0.01, 0.01, 0.01), tuple(c * 0.25 for c in tone))), roughness=0.5)]
+        size = min(math.exp(rng.uniform(math.log(0.035), math.log(0.24))), w * 0.9)
+        x, z = rng.uniform(-0.5, 0.5) * max(0.0, w - size), rng.uniform(0.2, 0.95) * h
+        kind = rng.choice(('disc', 'disc', 'ring', 'square', 'logo', 'logo', 'lights', 'strip', 'strip'))
+        y, flat = front - 0.003, (math.pi / 2, 0, 0)
+        if kind in ('disc', 'ring', 'logo'):
+            o = cylinder('obj-mark-disc', (x, y, z), size / 2, 0.003, mats[0], root, rotation=flat)
+            if kind == 'ring':
+                cylinder('obj-mark-hole', (x, y - 0.0025, z), size * rng.uniform(0.25, 0.42), 0.003, body if rng.random() < 0.6 else mats[1], root, rotation=flat)
+            elif kind == 'logo':
+                for _ in range(rng.randint(1, 4)):
+                    boxes('obj-mark-bar', [((0, 0, 0), (size * rng.uniform(0.2, 0.7), 0.002, size * rng.uniform(0.06, 0.2)), 0)], [mats[1]], root,
+                          (x + rng.uniform(-0.12, 0.12) * size, y - 0.003, z + rng.uniform(-0.2, 0.2) * size), (0, rng.uniform(0, math.pi), 0))
+        elif kind == 'square':
+            parts = [((0, 0, 0), (size, 0.004, size * rng.uniform(0.6, 1.2)), 0)]
+            if rng.random() < 0.5:
+                k = rng.uniform(0.4, 0.8)
+                parts.append(((0, -0.003, 0), (size * k, 0.002, size * k * 0.7), 1))
+            o = boxes('obj-mark-square', parts, mats, root, (x, y, z), (0, rng.choice((0.0, 0.0, rng.uniform(-0.8, 0.8))), 0))
+        elif kind == 'lights':
+            n, r = rng.randint(1, 5), rng.uniform(0.004, 0.018)
+            lamp = material('obj-mark-lamp', tone, emission=math.exp(rng.uniform(math.log(3), math.log(40))), roughness=0.4)
+            for i in range(n):
+                o = cylinder('obj-mark-lamp', (x + (i - (n - 1) / 2) * r * 3.2, y, z), r, 0.006, lamp, root, rotation=flat)
+        else:
+            long, thin = rng.uniform(0.04, 0.16), rng.uniform(0.003, 0.014)
+            lamp = material('obj-mark-strip', tone, emission=math.exp(rng.uniform(math.log(3), math.log(40))), roughness=0.4)
+            o = boxes('obj-mark-strip', [((0, 0, 0), (thin, 0.006, long), 0)], [lamp], root, (x, y, z), (0, rng.choice((0.0, rng.uniform(-0.3, 0.3), math.pi / 2)), 0))
+        note_item(o, 'mark', 'red' if family == 'red' else 'blue', (0, 0, 0), size)
     return w
 
 

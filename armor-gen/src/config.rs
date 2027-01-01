@@ -252,6 +252,9 @@ pub struct Profile {
     /// With `signs`: lettered wall tiles. Not armour, so never labelled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tiles: bool,
+    /// With `signs`: plain stickers, logos, indicator lights and lit strips on dark things. Never labelled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marks: bool,
     /// With `signs`: bases and outposts, whose plates are labelled as classes of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structures: bool,
@@ -259,6 +262,12 @@ pub struct Profile {
     /// symbol tells the class. With `structures`, towers then carry numbers too, and plates stand loose or hand-held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbols: Option<f64>,
+    /// Label panels turned up to this many degrees instead of 87.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_turn: Option<f64>,
+    /// Smallest labelled box side in pixels instead of 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_min_px: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -471,8 +480,14 @@ impl Config {
                     s.profile
                 );
             }
-            if (p.tiles || p.structures) && !(p.objects && p.signs) {
-                bail!("profile {}: tiles and structures need objects and signs", s.profile);
+            if (p.tiles || p.marks || p.structures) && !(p.objects && p.signs) {
+                bail!("profile {}: tiles, marks and structures need objects and signs", s.profile);
+            }
+            if p.label_turn.is_some_and(|v| !(60.0..90.0).contains(&v)) || p.label_min_px.is_some_and(|v| !(1.0..=50.0).contains(&v)) {
+                bail!(
+                    "profile {}: label_turn is from 60 to below 90 degrees, label_min_px from 1 to 50",
+                    s.profile
+                );
             }
             if let Some(rows) = &p.reach {
                 if p.off_panels || p.objects {

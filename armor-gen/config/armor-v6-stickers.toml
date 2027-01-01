@@ -641,6 +641,36 @@ profile = "match_hard_heldout"
 count = 800
 seed = 5217
 
+# Stickers, logos, lights and lit strips that are no panels, beside robots and posts that carry real ones.
+[profiles.x7_marks]
+bright = true
+symbols = 0.4
+objects = true
+signs = true
+marks = true
+led_strength = [30.0, 260.0]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.marks_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+symbols = 0.4
+objects = true
+signs = true
+marks = true
+led_strength = [30.0, 260.0]
+
+# A measuring set, never trained: how much of a panel is left from 85 to 90 degrees.
+[profiles.probe_edge]
+hdri = "heldout"
+heldout = true
+bright = true
+label_turn = 89.95
+label_min_px = 1.0
+distance_bands = [[1.0, 2.5, 5.0]]
+reach = [[0.0333333333, 85.0, 86, 0.5, 0.75], [0.0333333333, 85.0, 86, 0.75, 1.0], [0.0333333333, 85.0, 86, 1.0, 1.5], [0.0333333333, 85.0, 86, 1.5, 2.0], [0.0333333333, 85.0, 86, 2.0, 3.0], [0.0333333333, 85.0, 86, 3.0, 4.0], [0.0333333333, 86.0, 87, 0.5, 0.75], [0.0333333333, 86.0, 87, 0.75, 1.0], [0.0333333333, 86.0, 87, 1.0, 1.5], [0.0333333333, 86.0, 87, 1.5, 2.0], [0.0333333333, 86.0, 87, 2.0, 3.0], [0.0333333333, 86.0, 87, 3.0, 4.0], [0.0333333333, 87.0, 88, 0.5, 0.75], [0.0333333333, 87.0, 88, 0.75, 1.0], [0.0333333333, 87.0, 88, 1.0, 1.5], [0.0333333333, 87.0, 88, 1.5, 2.0], [0.0333333333, 87.0, 88, 2.0, 3.0], [0.0333333333, 87.0, 88, 3.0, 4.0], [0.0333333333, 88.0, 89, 0.5, 0.75], [0.0333333333, 88.0, 89, 0.75, 1.0], [0.0333333333, 88.0, 89, 1.0, 1.5], [0.0333333333, 88.0, 89, 1.5, 2.0], [0.0333333333, 88.0, 89, 2.0, 3.0], [0.0333333333, 88.0, 89, 3.0, 4.0], [0.0333333333, 89.0, 89.9, 0.5, 0.75], [0.0333333333, 89.0, 89.9, 0.75, 1.0], [0.0333333333, 89.0, 89.9, 1.0, 1.5], [0.0333333333, 89.0, 89.9, 1.5, 2.0], [0.0333333333, 89.0, 89.9, 2.0, 3.0], [0.0333333333, 89.0, 89.9, 3.0, 4.0]]
+
 # Steep and small panels, some of them bases and outposts, for v6's later rounds.
 [profiles.x7_steep]              # turned 60 to 87 degrees, 0.7 to 4 m away
 bright = true
@@ -707,3 +737,23 @@ name = "old_fin_tiles"
 profile = "tiles_heldout"
 count = 400
 seed = 5957
+[[splits]]
+name = "old_probe_edge"
+profile = "probe_edge"
+count = 2000
+seed = 5990
+[[splits]]
+name = "old7_marks"
+profile = "x7_marks"
+count = 6000
+seed = 5932
+[[splits]]
+name = "old_test_marks"
+profile = "marks_heldout"
+count = 800
+seed = 5933
+[[splits]]
+name = "old_fin_marks"
+profile = "marks_heldout"
+count = 800
+seed = 5958
