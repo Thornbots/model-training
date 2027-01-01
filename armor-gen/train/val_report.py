@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 import torch
 
-NAMES = ['b1', 'b4', 'b3', 'b7', 'r1', 'r4', 'r3', 'r7']
+NAMES = ['b1', 'b4', 'b3', 'b7', 'r1', 'r4', 'r3', 'r7', 'bB', 'bO', 'rB', 'rO']  # B base, O outpost: only models with 12 classes
+RED = np.array([0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1])
 DIST = ((0, 2), (2, 4), (4, 6), (6, 8), (8, 99))
 ANGLE = ((0, 30), (30, 50), (50, 65), (65, 90))
 IN_H, IN_W = 960, 960  # v5's exported input; pass shape=(544, 960) for v6 on the robot
@@ -255,17 +256,19 @@ class ValReport:
         by = lambda v, bands: {f'{lo}-{hi}': dict(n=int(s.sum()), rec=R(m[s]), cls=R(ok[s & m]), kpt=None if not (s & m).any()
                                else round(float(np.nanmedian(err[s & m])), 2)) for lo, hi in bands for s in [band(v, lo, hi)]}
         mid = band(dist, 2, 6)
+        mixed = m & (RED[t.astype(int)] != RED[q.astype(int)])  # q is -1 only where m is false
+        seen = range(12 if (t >= 8).any() else 8)
         wrong = {}
         for a, b in zip(t[m & ~ok].astype(int), q[m & ~ok].astype(int)):
             wrong[f'{NAMES[a]}>{NAMES[b]}'] = wrong.get(f'{NAMES[a]}>{NAMES[b]}', 0) + 1
         e = err[m & np.isfinite(err)]
         return dict(labels=len(L), recall=R(m), precision=round(float(m.sum()) / max(1, preds), 4), cls_acc=R(ok[m]),
                     recall_2_6=R(m[mid]), cls_2_6=R(ok[mid & m]), good_2_6=R(ok[mid]),
-                    colour_swaps=int((m & ((t < 4) != (q < 4))).sum()),
-                    cls_by_class={NAMES[c]: R(ok[m & (t == c)]) for c in range(8)},
-                    rec_by_class={NAMES[c]: R(m[t == c]) for c in range(8)},
+                    colour_swaps=int(mixed.sum()),
+                    cls_by_class={NAMES[c]: R(ok[m & (t == c)]) for c in seen},
+                    rec_by_class={NAMES[c]: R(m[t == c]) for c in seen},
                     top_wrong=dict(sorted(wrong.items(), key=lambda x: -x[1])[:8]),
-                    colour_rate=round(float((m & ((t < 4) != (q < 4))).sum()) / max(1, int(m.sum())), 5),
+                    colour_rate=round(float(mixed.sum()) / max(1, int(m.sum())), 5),
                     kpt_mean=round(float(e.mean()), 3) if len(e) else None,
                     kpt_med=round(float(np.median(e)), 3) if len(e) else None,
                     kpt_p90=round(float(np.percentile(e, 90)), 3) if len(e) else None,

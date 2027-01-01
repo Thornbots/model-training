@@ -85,7 +85,8 @@ SEEN_X, SEEN_Y = (0.0547, 0.0482) if LED else (0.0705, 0.0460)  # half size of t
 MATCH = PROFILE.get('match_hard', False)
 OBJECTS = PROFILE.get('objects', False)
 SIGNS = PROFILE.get('signs', False)
-DECOYS = PROFILE.get('decoys', False)
+TILES = PROFILE.get('tiles', False)
+STRUCTURES = PROFILE.get('structures', False)
 REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
 FAVOUR = PROFILE.get('favour_classes') or []
@@ -432,7 +433,7 @@ robot_leds = {}
 
 def led_robot(rng, cls, kind, lit):
     """Per-robot LED look: colour, brightness, scan state and window finish."""
-    # Only what the field shows: 1, 3, 4 and 7, or a dark panel. Never base, outpost or a bare ring.
+    # Only patterns of a class, or a dark panel. Never a bare ring.
     assert kind in LED['patterns_mm'] and kind == LED_PATTERN[cls], f'panel kind {kind} is not allowed'
     lo, hi = LED_STRENGTH or next(fs['emission_strength'] for fs in M['face_sets'].values() if fs['style'] == 'led')
     scan = None
@@ -442,7 +443,7 @@ def led_robot(rng, cls, kind, lit):
         scan = dict(axis=rng.choice((0, 1, 1)), period=period, phase=rng.randrange(period),
                     duty=rng.uniform(0.25, 0.9), dim=rng.uniform(0.12, 0.8))
     return dict(
-        cls=cls, kind=kind if lit else 'unlit', colour=rng.choice(LED_COLOURS[cls // 4]),
+        cls=cls, kind=kind if lit else 'unlit', colour=rng.choice(LED_COLOURS[CLASS_TEAM[cls]]),
         strength=math.exp(rng.uniform(math.log(lo), math.log(hi))), sigma0=rng.uniform(0.6, 1.05),
         halo=rng.uniform(0.0, 0.10) if rng.random() < 0.7 else rng.uniform(0.10, 0.30), halo_mm=rng.uniform(2.0, 6.0),
         spread=rng.uniform(0.03, 0.18), scan=scan, sigma_px=rng.uniform(0.32, 0.60),
@@ -510,6 +511,9 @@ def update_leds(img_w, img_h):
 
 
 LED_PATTERN = {c['id']: c.get('pattern') for c in M['classes']}
+CLASS_TEAM = {c['id']: int(c['team'] == 'red') for c in M['classes']}
+# Base and outpost: (colour, 'base' or 'outpost') to class id. Identity 4 is the base, 5 the outpost.
+STRUCTURE_CLASS = {(CLASS_TEAM[c['id']], c['robot']): c['id'] for c in M['classes'] if c['robot'] in ('base', 'outpost')}
 
 # --- Pre-2027 panels ---------------------------------------------------------
 # Display-linear colour of a bar's core, measured on real camera frames: blue bars show cyan cores with a deep
@@ -707,7 +711,7 @@ def belongs_to(obj, ancestor):
 
 def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, face_set, blank, bar_mat, fmat, lit=True):
     """Instance the class's glTF panel on a mount; face_set False means the first in face_mix."""
-    assert not blank and not use_large and identity in (0, 1, 2, 3), f'Invalid armor face: identity={identity}'
+    assert not blank and not use_large and identity in range(6), f'Invalid armor face: identity={identity}'
     face_set = face_set or FACE_MIX[0][0]
     mount = empty('armor mount', parent, mount_loc, mount_rot)
     if tuple(parent.scale) != (1.0, 1.0, 1.0):
@@ -1600,7 +1604,7 @@ def labelled_at(pos, truth):
 # --- Objects profile --------------------------------------------------------
 # Plain coloured venue objects (bins, buckets, crates, cloths, labelled equipment cases) on floors,
 # shelves, tables and stacks. No numbers, no glowing outlines, never labelled. Own random streams.
-objs = dict(items=[], stations=[], robots=[])
+objs = dict(items=[], stations=[], robots=[], panels=[])
 if OBJECTS:
     rng_p = random.Random(f'{a.seed}-palette')
     OBJ_FAMILIES = {'red': (0.60, 0.02, 0.02), 'pink-red': (0.80, 0.03, 0.13), 'blue': (0.02, 0.10, 0.55), 'teal': (0.01, 0.26, 0.30), 'cyan': (0.02, 0.55, 0.65)}
@@ -1824,9 +1828,9 @@ def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
     if kind == 'sign':
-        kind = rng.choice(('tile', 'tile', 'tile', 'base', 'base', 'screen', 'badge') if DECOYS else ('screen', 'badge'))
-        if kind == 'base':
-            return root, *base_tower(rng, root)
+        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('base', 'base', 'outpost', 'outpost') * STRUCTURES)
+        if kind in ('base', 'outpost'):
+            return root, *tower(rng, root, kind)
         return root, letter_tile(rng, root) if kind == 'tile' else sign(rng, root, kind), 0.3
     if kind == 'shelf':
         w, d, gap, n = rng.uniform(0.8, 1.6), rng.uniform(0.34, 0.5), rng.uniform(0.30, 0.46), rng.randint(2, 4)
@@ -1916,14 +1920,13 @@ def sign(rng, root, kind):
     return side * 4
 
 
-# 5 x 7 block letters like those on the walls of older fields, one string per row, and a few numbers.
+# 5 x 7 block letters like those on the walls of older fields, one string per row. No digits: in their border they would
+# look like a real LED panel without a label.
 TILE_GLYPHS = {k: v.split() for k, v in {
     'A': '.###. #...# #...# ##### #...# #...# #...#', 'B': '####. #...# #...# ####. #...# #...# ####.',
     'C': '.#### #.... #.... #.... #.... #.... .####', 'D': '####. #...# #...# #...# #...# #...# ####.',
     'E': '##### #.... #.... ####. #.... #.... #####', 'F': '##### #.... #.... ####. #.... #.... #....',
-    'G': '.#### #.... #.... #..## #...# #...# .####', 'H': '#...# #...# #...# ##### #...# #...# #...#',
-    '1': '..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.', '2': '####. ....# ....# .###. #.... #.... #####',
-    '3': '####. ....# ....# .###. ....# ....# ####.', '4': '#..#. #..#. #..#. ##### ...#. ...#. ...#.'}.items()}
+    'G': '.#### #.... #.... #..## #...# #...# .####', 'H': '#...# #...# #...# ##### #...# #...# #...#'}.items()}
 
 
 def letter_tile(rng, root):
@@ -1949,7 +1952,7 @@ def letter_tile(rng, root):
         if style < 0.75:
             q = side / 2 - edge - line / 2
             parts += [((0, -0.004, p * q), (2 * q + line, 0.002, line), 1) for p in (-1, 1)] + [((p * q, -0.004, 0), (line, 0.002, 2 * q + line), 1) for p in (-1, 1)]
-        glyph = TILE_GLYPHS[rng.choice('1234') if rng.random() < 0.12 else rng.choice('AABBCCDDEEFGH')]
+        glyph = TILE_GLYPHS[rng.choice('AABBCCDDEEFGH')]
         # Merged along each row, so cells leave no seams.
         for r, row in enumerate(glyph):
             for m in re.finditer('#+', row):
@@ -1959,42 +1962,49 @@ def letter_tile(rng, root):
     return w
 
 
-def base_tower(rng, root):
-    """The base: a dark tapered tower with its own armour, a track symbol between two light bars. It must not get a number.
-    Front towards -y; returns width and depth."""
-    color, h = rng.randrange(2), rng.uniform(0.8, 1.35)
-    w0, w1, d0, d1 = rng.uniform(0.55, 0.9), rng.uniform(0.22, 0.34), rng.uniform(0.5, 0.8), rng.uniform(0.18, 0.3)
-    verts = [(x * w / 2, y * d / 2, z) for w, d, z in ((w0, d0, 0), (w1, d1, h)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    shell = material('obj-base', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075))), roughness=rng.uniform(0.35, 0.8))
-    raw_mesh('obj-base', verts, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [shell], parent=root)
-    level = math.exp(rng.uniform(math.log(1.5), math.log(30)))
-    tone = (0.02, rng.uniform(0.15, 0.6), 1.0) if color == 0 else (1.0, rng.uniform(0.03, 0.15), rng.uniform(0.02, 0.12))
-    bar, print_ = material('obj-base-bar', tone, emission=level, roughness=0.4), material('obj-base-print', (0.8, 0.8, 0.78), roughness=0.6)
-    amber = material('obj-base-amber', (1.0, 0.25, 0.04), emission=level * 0.6, roughness=0.4)
-    boxes('obj-base-top', [((0, 0, h + 0.05), (w1 * rng.uniform(0.9, 1.8), 0.05, 0.03), 0), ((0, 0, h + 0.02), (0.05, 0.05, 0.05), 1)], [bar, shell], root)
-    if rng.random() < 0.6:
-        text_on(rng, root, 0, -d0 / 2 * 0.93 - 0.01, h * 0.15, 0.16, print_)
-    share = rng.uniform(0.5, 0.72)  # height of the armour on the tower
-    lean = (math.atan2((d0 - d1) / 2, h), math.atan2((w0 - w1) / 2, h))
-    plates = [(0, d0 + (d1 - d0) * share, lean[0])] + [(p * math.pi / 2, w0 + (w1 - w0) * share, lean[1]) for p in (-1, 1)]
-    for yaw, depth, tilt in plates:
-        turn = empty('obj-base-side', root, (0, 0, h * share), (0, 0, yaw))
-        spacing, length = rng.choice((0.131, 0.131, 0.225)), rng.uniform(0.05, 0.065)
-        plate = boxes('obj-base-armor', [((0, 0, 0), (spacing + 0.02, 0.02, 0.125), 0)] + [((p * spacing / 2, -0.012, 0), (0.008, 0.01, length), 1) for p in (-1, 1)], [shell, bar], turn, (0, -depth / 2 - 0.014, 0), (-tilt, 0, 0))
-        note_item(plate, 'base', 'red' if color else 'blue', (0, -0.018, 0), spacing)
-        if rng.random() < 0.2:  # the lit module above it: two bars over a bright strip, no symbol
-            boxes('obj-base-strip', [((0, -0.014, -0.045), (spacing * 0.55, 0.008, 0.016), 0)], [amber], plate)
-            continue
-        k, lines = rng.uniform(0.07, 0.09), [((-0.45, -0.5), (-0.12, 0.5)), ((0.45, -0.5), (0.12, 0.5)), ((-0.12, 0.5), (0.12, 0.5)), ((-0.24, 0.12), (0.24, 0.12)), ((-0.36, -0.24), (0.36, -0.24)), ((0, -0.5), (0, 0.5))]
-        for (x0, z0), (x1, z1) in lines[:rng.choice((5, 5, 6))]:
-            dx, dz = (x1 - x0) * k, (z1 - z0) * k
-            boxes('obj-base-line', [((0, 0, 0), (math.hypot(dx, dz) + 0.004, 0.002, k * 0.07), 0)], [print_], plate, ((x0 + x1) / 2 * k, -0.012, (z0 + z1) / 2 * k), (0, -math.atan2(dz, dx), 0))
-    return w0, d0
+def tower(rng, root, kind):
+    """A base (tapered, one plate in front and one on each side) or an outpost (a column with a collar of three plates).
+    Every plate is a real lit panel of its own class, labelled by the robots' rules. Front towards -y; returns width and depth."""
+    color = rng.randrange(2)
+    cls, identity = STRUCTURE_CLASS[color, kind], 4 if kind == 'base' else 5
+    shell = material('obj-tower', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075), (0.35, 0.35, 0.34))), roughness=rng.uniform(0.35, 0.8))
+    lamp = rng.choice(bar_mats[color]) if STICKER else material('obj-tower-lamp', ((0.02, 0.3, 1.0), (1.0, 0.07, 0.03))[color], emission=math.exp(rng.uniform(math.log(1.5), math.log(30))), roughness=0.4)
+    print_ = material('obj-tower-print', (0.8, 0.8, 0.78), roughness=0.6)
+    if kind == 'base':
+        h, w0, w1, d0, d1 = rng.uniform(0.8, 1.35), rng.uniform(0.55, 0.9), rng.uniform(0.22, 0.34), rng.uniform(0.5, 0.8), rng.uniform(0.2, 0.3)
+        verts = [(x * w / 2, y * d / 2, z) for w, d, z in ((w0, d0, 0), (w1, d1, h)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        raw_mesh('obj-tower', verts, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [shell], parent=root)
+        boxes('obj-tower-top', [((0, 0, h + 0.05), (w1 * rng.uniform(0.9, 1.8), 0.05, 0.03), 0), ((0, 0, h + 0.02), (0.05, 0.05, 0.05), 1)], [lamp, shell], root)
+        if rng.random() < 0.6:
+            text_on(rng, root, 0, -d0 / 2 * 0.93 - 0.01, h * 0.15, 0.16, print_)
+        share = rng.uniform(0.5, 0.72)
+        z, front, side = h * share, (d0 + (d1 - d0) * share) / 2, (w0 + (w1 - w0) * share) / 2
+        mounts = [(-math.pi / 2, front, -math.atan2((d0 - d1) / 2, h))] + [(yaw, side, -math.atan2((w0 - w1) / 2, h)) for yaw in (0.0, math.pi)]
+        size = w0, d0
+    else:
+        h, r = rng.uniform(1.1, 1.7), rng.uniform(0.13, 0.22)
+        z, collar, spin = h * rng.uniform(0.6, 0.8), r + rng.uniform(0.04, 0.1), rng.uniform(-math.pi, math.pi)
+        cylinder('obj-tower', (0, 0, h / 2), r, h, shell, root)
+        cylinder('obj-tower-foot', (0, 0, 0.06), r * 1.7, 0.12, shell, root)
+        cylinder('obj-tower-collar', (0, 0, z), collar, 0.10, shell, root)
+        cylinder('obj-tower-top', (0, 0, h + 0.02), r * 0.8, 0.03, lamp, root)
+        tilt = rng.choice((-1, 1)) * 0.26
+        mounts = [(spin + k * 2 * math.pi / 3, collar, tilt) for k in range(3)]
+        size = 3.4 * r, 3.4 * r
+    fmat, bmat = rng.choice(frame_mats), rng.choice(bar_mats[color]) if STICKER else unlit_bar_mat
+    for yaw, out, tilt in mounts:
+        c, q, gap = math.cos(yaw), math.sin(yaw), 0.045 + 0.06 * abs(math.sin(tilt))
+        boxes('obj-tower-arm', [((out + gap / 2 - 0.02, 0, 0), (gap, 0.06, 0.04), 0)], [shell], root, (0, 0, z), (0, 0, yaw))
+        panel, fs = attach_panel(root, (c * (out + gap), q * (out + gap), z), (0, tilt, yaw), cls, color, identity, False, False, False, bmat, fmat)
+        objs['panels'].append((root, cls, color, identity, fs, True, panel))
+        # A point of its own name to aim at: visible_items accepts a hit within 2 cm.
+        note_item(empty('obj-tower-aim', root, (c * (out + gap), q * (out + gap), z), (0, 0, yaw + math.pi / 2)), kind, ('blue', 'red')[color], (0, 0, 0), 0.131)
+    return size
 
 
 def object_scene(rng, index, room):
     """Objects in a room or on open floor, plus lit robots in every second scene. Fills objs and returns pending."""
-    objs.update(items=[], stations=[], robots=[])
+    objs.update(items=[], stations=[], robots=[], panels=[])
     pending, kinds = [], ['shelf', 'table', 'cases', 'cases', 'floor']
     n = rng.randint(3, 6)
     row = rng.randint(2, 4) if room else 0  # this many along the back wall
@@ -2014,6 +2024,9 @@ def object_scene(rng, index, room):
             if all((loc - q['loc']).length > radius + q['radius'] + 0.1 for q in objs['stations'] if not (i < row and q['wall'])):
                 break
         else:
+            gone = [q[6] for q in objs['panels'] if q[0] is root]
+            objs['panels'] = [q for q in objs['panels'] if q[0] is not root]
+            led_panels[:] = [q for q in led_panels if q[0] not in gone]
             for ch in [*root.children_recursive, root]:
                 objs['items'] = [q for q in objs['items'] if q['obj'] is not ch]
                 bpy.data.objects.remove(ch, do_unlink=True)
@@ -2037,6 +2050,7 @@ def object_scene(rng, index, room):
         rb = match_robot(rng, loc, rng.uniform(-math.pi, math.pi), (first + 5 * i) % 8, lit, None)
         objs['robots'].append(rb)
         pending.extend(rb['panels'])
+    pending.extend(objs['panels'])
     bpy.context.view_layer.update()
     return pending
 
@@ -2090,7 +2104,7 @@ def object_view(rng, pending, img_w, img_h, room):
         shown = [q[6] for q in pending if labelled(q[6], truth)]
         edge_on = any(-sum(c * d for c, d in zip(q['normal'], q['position'])) / math.dist(q['position'], (0, 0, 0)) < MATCH_MIN_COS for q in truth)
         readable = shown and max(panel_width_px(q, img_w, img_h) for q in shown) >= MATCH_FRONT_PX
-        if edge_on or any(covered_share(q, graph) > 0.55 for q in shown) or (lit and attempt < 120 and not readable):
+        if edge_on and not STRUCTURES or any(covered_share(q, graph) > 0.55 for q in shown) or (lit and attempt < 120 and not readable):
             continue
         white = overexpose(rng, lit) if OVEREXPOSED and not cli.truth_only else None
         return labels, truth, hfov, dict(seen=seen, white_target=white, exposure=round(s.view_settings.exposure, 2), attempts=attempt + 1)

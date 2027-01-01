@@ -26,8 +26,8 @@ cols = 18
 rows = 16
 window_recess_mm = 2.5
 
-# Official patterns of the robots, top row first. Base and outpost are left out on purpose:
-# the field shows the sentry none, and the build rejects patterns no class uses.
+# Official patterns, top row first. The build rejects patterns no class uses. Only the `structures` profile shows a base
+# or an outpost, always labelled.
 # The 64 border LEDs are always lit and not drawn here.
 [geometry.led_panel.patterns]
 "1" = [
@@ -103,6 +103,43 @@ window_recess_mm = 2.5
   "..................",
 ]
 
+base = [
+  "..................",
+  "..................",
+  "......######......",
+  ".....#.#..#.#.....",
+  ".....#.#..#.#.....",
+  "....#..#..#..#....",
+  "....#..#..#..#....",
+  "....#.##..##.#....",
+  "....#.#....#.#....",
+  "..##############..",
+  "..#...#....#...#..",
+  "..#...#....#...#..",
+  "..#..#......#..#..",
+  "..##############..",
+  "..................",
+  "..................",
+]
+outpost = [
+  "..................",
+  "..................",
+  "......######......",
+  "......#....#......",
+  "......#.##.#......",
+  "......#....#......",
+  "......######......",
+  "......#.##.#......",
+  "......#.##.#......",
+  "......#.##.#......",
+  ".....#.####.#.....",
+  "....#..#..#..#....",
+  "...#..#....#..#...",
+  "...############...",
+  "..................",
+  "..................",
+]
+
 # 8-class contract (target_selector): 0-3 blue, 4-7 red. "4" takes the old "2" slot.
 [[classes]]
 id = 0
@@ -144,6 +181,27 @@ id = 7
 name = "red_7"
 team = "red"
 robot = "sentry"
+# Not robots: ids after the eight, so a model with only those keeps its numbers.
+[[classes]]
+id = 8
+name = "blue_base"
+team = "blue"
+robot = "base"
+[[classes]]
+id = 9
+name = "blue_outpost"
+team = "blue"
+robot = "outpost"
+[[classes]]
+id = 10
+name = "red_base"
+team = "red"
+robot = "base"
+[[classes]]
+id = 11
+name = "red_outpost"
+team = "red"
+robot = "outpost"
 
 [teams.blue]
 light_bar_rgb = [0.02, 0.22, 1.0]
@@ -158,6 +216,8 @@ hero = "1"
 engineer = "4"
 infantry = "3"
 sentry = "7"
+base = "base"
+outpost = "outpost"
 
 # Armor mounts copied from sim urdf/sentry_v2/sentry_v2.urdf (armor_Nlink).
 [[mounts.sentry_v2]]
@@ -391,18 +451,44 @@ profile = "x_fours"
 count = 5000
 seed = 4212
 
-# v6 only. Lettered wall tiles and the base's own armour, never labelled, see armor-v6-stickers.toml.
-[profiles.x4_decoys]
+# v6 only. Lettered wall tiles without labels, and labelled bases and outposts; see armor-v6-stickers.toml.
+[profiles.x5_tiles]
 bright = true
 objects = true
 signs = true
-decoys = true
+tiles = true
+led_strength = [30.0, 260.0]
+[profiles.x5_structures]
+bright = true
+objects = true
+signs = true
+tiles = true
+structures = true
+led_strength = [30.0, 260.0]
+[profiles.structures_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+signs = true
+tiles = true
+structures = true
 led_strength = [30.0, 260.0]
 [[splits]]
-name = "x4_decoys"
-profile = "x4_decoys"
-count = 3000
-seed = 4401
+name = "x5_tiles"
+profile = "x5_tiles"
+count = 1500
+seed = 4501
+[[splits]]
+name = "x5_structures"
+profile = "x5_structures"
+count = 3600
+seed = 4502
+[[splits]]
+name = "test_structures"
+profile = "structures_heldout"
+count = 400
+seed = 4503
 # v6's second gates, same profiles and difficulty as the first, new scenes.
 [[splits]]
 name = "gate2"

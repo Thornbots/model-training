@@ -30,12 +30,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_gate import infer, iou, left_out, on_left_out, read_labels  # noqa: E402
 
 SAME_PANEL_IOU = 0.6
+ROBOTS = 8  # classes from here on are a base or an outpost
 METRES = ((0, 3), (3, 5), (5, 8), (8, 1e9))
 WIDTHS = ((0, 12), (12, 16), (16, 1e9))  # label box, pixels of the original image
 # Kinds of false detection on real photos that the second and third precision leave out.
 REAL_PANELS = ('lettered tile', 'unlabelled panel')
 NOT_ON_FIELD = REAL_PANELS + ('broadcast overlay', 'base armour')
-COUNTS = ('labels', 'found', 'right', 'false', 'false_2', 'false_3', 'mixed', *(f'{k}_{lo}' for lo, _ in WIDTHS for k in ('found', 'right')))
+COUNTS = ('labels', 'found', 'right', 'false', 'structure', 'false_2', 'false_3', 'mixed', *(f'{k}_{lo}' for lo, _ in WIDTHS for k in ('found', 'right')))
 
 
 def dedupe(rows, limit=SAME_PANEL_IOU):
@@ -45,6 +46,11 @@ def dedupe(rows, limit=SAME_PANEL_IOU):
         if not kept or iou(r[:4], np.array(kept)[:, :4]).max() <= limit:
             kept.append(r)
     return np.array(kept).reshape(-1, rows.shape[1])
+
+
+def is_red(c):
+    """Ids: four blue robots, four red, then blue base and outpost, red base and outpost."""
+    return int(c) // 4 == 1 if c < ROBOTS else int(c) >= ROBOTS + 2
 
 
 def match(rows, boxes, ignore, conf, min_iou):
@@ -69,6 +75,9 @@ def count(matches, boxes, classes, kinds=()):
     n = dict.fromkeys(COUNTS, 0)
     n['labels'] = len(boxes)
     for k, r in matches:
+        if k is None and int(r[5]) >= ROBOTS:
+            n['structure'] += 1  # read as a base or outpost: no robot, so no false number
+            continue
         if k is None:
             kind = next((name for box, name in kinds if iou(r[:4], np.asarray(box, float)[None])[0] > 0.3), '')
             n['false'] += 1
@@ -79,7 +88,7 @@ def count(matches, boxes, classes, kinds=()):
         lo = next(lo for lo, hi in WIDTHS if lo <= width < hi)
         n['found'] += 1
         n['right'] += right
-        n['mixed'] += int(r[5]) // 4 != classes[k] // 4
+        n['mixed'] += is_red(r[5]) != is_red(classes[k])
         n[f'found_{lo}'] += 1
         n[f'right_{lo}'] += right
     return np.array([n[k] for k in COUNTS], float)
@@ -179,7 +188,7 @@ def score_set(det, folder, conf, min_iou, part=None):
             if (im.corners[k][:, 2] > 0).all():
                 errors += np.linalg.norm(r[6:18].reshape(4, 3)[:, :2] - im.corners[k][:, :2], axis=1).tolist()
     out = {k: float(v) for k, v in metrics(total).items()}
-    out.update({k: int(v) for k, v in zip(COUNTS, total) if k in ('labels', 'found', 'false', 'false_2', 'false_3', 'mixed')}, images=len(names))
+    out.update({k: int(v) for k, v in zip(COUNTS, total) if k in ('labels', 'found', 'false', 'structure', 'false_2', 'false_3', 'mixed')}, images=len(names))
     out['by_metres'] = [dict(metres=m, labels=int(n), recall=f / max(1, n), klass=c / max(1, f)) for m, (n, f, c) in zip(METRES, far)]
     out['corner_px'] = [float(np.percentile(errors, q)) for q in (50, 90)] if errors else None
     return out
@@ -188,6 +197,8 @@ def score_set(det, folder, conf, min_iou, part=None):
 def print_set(name, conf, s):
     print(f"{name} conf {conf}: recall {s['recall']:.4f} precision {s['precision']:.4f} class {s['klass']:.4f} | {s['labels']} labels, "
           f"{s['false']} false, {s['mixed']} red/blue mix-ups, {s['images']} images")
+    if s['structure']:
+        print(f"  {s['structure']} more unmatched boxes read as a base or outpost")
     print(f"  class by width: under 12 px {s['class_0_12']:.3f}, 12 to 16 {s['class_12_16']:.3f}, 16 and over {s['class_16']:.3f}")
     if any(b['labels'] for b in s['by_metres']):
         print('  recall/class by distance: ' + ', '.join(f"{b['metres'][0]}{'-%d' % b['metres'][1] if b['metres'][1] < 1e9 else '+'} m {b['recall']:.3f}/{b['klass']:.3f}" for b in s['by_metres']))

@@ -249,9 +249,12 @@ pub struct Profile {
     /// With `objects`: screens with text and red signs with a round badge, by the wall.
     #[serde(default)]
     pub signs: bool,
-    /// With `signs`: lettered wall tiles and the base's own armour, never labelled.
-    #[serde(default)]
-    pub decoys: bool,
+    /// With `signs`: lettered wall tiles. Not armour, so never labelled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tiles: bool,
+    /// With `signs`: bases and outposts, whose plates are labelled as classes of their own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structures: bool,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -457,8 +460,8 @@ impl Config {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
                 }
             }
-            if p.decoys && !(p.objects && p.signs) {
-                bail!("profile {}: decoys need objects and signs", s.profile);
+            if (p.tiles || p.structures) && !(p.objects && p.signs) {
+                bail!("profile {}: tiles and structures need objects and signs", s.profile);
             }
             if let Some(rows) = &p.reach {
                 if p.off_panels || p.objects {

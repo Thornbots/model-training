@@ -35,6 +35,8 @@ hero = "1.png"
 engineer = "2.png"
 infantry = "3.png"
 sentry = "Sentry.png"
+base = "Base_small.png"
+outpost = "Outpost.png"
 
 [render]
 face_mix = { sticker = 1.0 }
@@ -86,6 +88,26 @@ id = 7
 name = "red_sentry"
 team = "red"
 robot = "sentry"
+[[classes]]
+id = 8
+name = "blue_base"
+team = "blue"
+robot = "base"
+[[classes]]
+id = 9
+name = "blue_outpost"
+team = "blue"
+robot = "outpost"
+[[classes]]
+id = 10
+name = "red_base"
+team = "red"
+robot = "base"
+[[classes]]
+id = 11
+name = "red_outpost"
+team = "red"
+robot = "outpost"
 
 # New seeds, except the gate: it shows the same scenes as the v4 gate.
 
@@ -471,32 +493,58 @@ profile = "reach_heldout"
 count = 600
 seed = 5801
 
-# Lettered wall tiles and the base's own armour, never labelled: the third round's model read them as robots. Lit robots
-# stand beside them in half the scenes. The test is never trained on.
-[profiles.x4_decoys]
+# Lettered wall tiles, which are not armour and never labelled, and bases and outposts, whose plates are classes of their
+# own. No picture may show a base or outpost without its label. Lit robots stand beside them in half the scenes.
+[profiles.x5_tiles]
 bright = true
 objects = true
 signs = true
-decoys = true
+tiles = true
 motion_blur_p = 0.35
 motion_blur_scale = 1.8
-[profiles.decoys_heldout]
+[profiles.x5_structures]
+bright = true
+objects = true
+signs = true
+tiles = true
+structures = true
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+[profiles.tiles_heldout]
 hdri = "heldout"
 heldout = true
 bright = true
 objects = true
 signs = true
-decoys = true
+tiles = true
+[profiles.structures_heldout]
+hdri = "heldout"
+heldout = true
+bright = true
+objects = true
+signs = true
+tiles = true
+structures = true
 [[splits]]
-name = "old4_decoys"
-profile = "x4_decoys"
-count = 6000
-seed = 5901
+name = "old5_tiles"
+profile = "x5_tiles"
+count = 3000
+seed = 5911
 [[splits]]
-name = "old_test_decoys"
-profile = "decoys_heldout"
-count = 480
-seed = 5902
+name = "old5_structures"
+profile = "x5_structures"
+count = 7200
+seed = 5912
+[[splits]]
+name = "old_test_tiles"
+profile = "tiles_heldout"
+count = 400
+seed = 5913
+[[splits]]
+name = "old_test_structures"
+profile = "structures_heldout"
+count = 600
+seed = 5914
 
 # Second gates, same profiles and difficulty as the first, new scenes: the first ones were opened for the third round.
 [[splits]]

@@ -458,10 +458,13 @@ fn led_panel_matches_the_2027_contract() {
     let b = label_box_corners(g)[1];
     assert!((b[0] * 1000.0 - mx - 5.0).abs() < 1e-3 && (b[1] * 1000.0 - my - 5.0).abs() < 1e-3);
     let count = |n: &str| led.pattern_mm(n).len();
-    assert_eq!(led.patterns.len(), 4, "only 1, 3, 4 and 7");
+    assert_eq!(led.patterns.len(), 6, "only 1, 3, 4, 7, base and outpost");
     assert_eq!(["1", "3", "4", "7"].map(count), [44, 54, 60, 51]);
     let faces: Vec<_> = cfg.classes.iter().map(|c| cfg.face_name("led", c).unwrap()).collect();
-    assert_eq!(faces, ["1", "4", "3", "7", "1", "4", "3", "7"]);
+    assert_eq!(
+        faces,
+        ["1", "4", "3", "7", "1", "4", "3", "7", "base", "outpost", "base", "outpost"]
+    );
 }
 
 #[test]
@@ -515,7 +518,12 @@ fn old_panel_config_builds_on_the_led_one() {
     assert!(g.led_panel.is_none() && g.sticker_panel.is_some());
     // The robot takes one panel size, so old bars and relabelled LED panels must agree.
     assert_eq!((g.light_bar_spacing_m, g.light_bar_length_m), OLD_BARS_M);
-    assert_eq!(old.patterns().unwrap(), ["1", "2", "3", "sentry", "1", "2", "3", "sentry"]);
+    let robots = ["1", "2", "3", "sentry"];
+    let structures = ["base", "outpost"];
+    assert_eq!(
+        old.patterns().unwrap(),
+        [&robots[..], &robots[..], &structures[..], &structures[..]].concat()
+    );
     let ids = |c: &Config| c.classes.iter().map(|c| c.id).collect::<Vec<_>>();
     assert_eq!(ids(&led), ids(&old));
     // The tapered bars are centred on the corners and as long as the label there, within 0.5 mm; faces point outward.
@@ -587,12 +595,13 @@ fn reach_rows_are_checked_and_reach_the_manifest() {
 }
 
 #[test]
-fn decoys_need_objects_and_signs() {
-    let mut cfg = old_config("decoys");
-    assert!(cfg.profiles["x4_decoys"].decoys && !cfg.profiles["x3_signs"].decoys);
+fn tiles_and_structures_need_objects_and_signs() {
+    let mut cfg = old_config("structures");
+    assert!(cfg.profiles["x5_structures"].structures && cfg.profiles["x5_tiles"].tiles);
+    assert!(!cfg.profiles["x5_tiles"].structures, "the tile pictures must stay free of bases");
     assert!(cfg.validate().is_ok());
     for (objects, signs) in [(true, false), (false, true), (false, false)] {
-        let p = cfg.profiles.get_mut("x4_decoys").unwrap();
+        let p = cfg.profiles.get_mut("x5_structures").unwrap();
         (p.objects, p.signs) = (objects, signs);
         assert!(cfg.validate().is_err(), "objects {objects}, signs {signs}");
     }
