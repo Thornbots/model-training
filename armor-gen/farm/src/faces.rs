@@ -323,7 +323,7 @@ fn read(lib: &Library, p: &Panel) -> Seen {
         }
     }
     let dark = blank(&p.crop);
-    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.65) {
+    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.7) {
         if dark && p.crop.iter().flatten().map(|x| *x as f64).sum::<f64>() / ((N * N * 3) as f64) < 60.0 {
             bad.push(format!("is dark, record says lit {}", p.number));
         }

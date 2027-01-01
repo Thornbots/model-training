@@ -94,7 +94,7 @@ def main():
             red = c['colour'] == 'red'
             if hue is not None and (hue > 0) != red and ((bars if lib['sticker'] else dots)(c['crop']) > 0) != red:
                 bad.append((c['where'], f"shows {'red' if hue > 0 else 'blue'}, record says {c['colour']}"))
-            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.65):
+            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.7):
                 unclear += 1
                 if dark and c['crop'].mean() < 60:
                     bad.append((c['where'], f"is dark, record says lit {c['number']}"))
