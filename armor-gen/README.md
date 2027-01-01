@@ -23,6 +23,7 @@ ported from v8 (`blender/render_armor.py`).
 | `config/armor-v6-stickers.toml` | Pre-2027 panels in the 2027 scenes, on top of `armor-v5-led.toml`: see [Old panels](#old-panels-beside-led-ones) |
 | `scripts/build_v6_set.py`, `score_v6.py`, `config/armor-v6-limits.json` | One model for both panel kinds: training sets, scores, targets. See [armor-v6](../docs/armor-v6.md) |
 | `scripts/render_farm.py`, `render_chunk.py`, `render_remote.py` | Render over several machines, check and merge |
+| [`farm/`](farm/README.md) | Rust: claims, renders, checks and sends whole-robot chunks on several machines |
 | `scripts/armor_sets.py`, `publish_set.py` | Fixed test scenes; immutable training sets |
 | `realtest/` | Builds the real test frames from RoboMaster's official clips |
 | `scripts/panel_crops.py`, `first_sheet.py` | Panel close-ups with labels |
