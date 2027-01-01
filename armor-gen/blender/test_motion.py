@@ -26,6 +26,28 @@ class Motion(unittest.TestCase):
                 self.assertLessEqual(abs(q['w']), 4 * math.pi + 1e-9)
                 self.assertLessEqual(abs(q['wa']), motion.SPIN_A_MAX + 1e-9)
 
+    def test_brisk_drives_change_speed_in_the_clip(self):
+        for seed in range(200):
+            rng = random.Random(seed)
+            length = rng.choice((0.25, 1.05, 4.0))
+            drive = motion.brisk_rates(rng, length)
+            seen = [drive.at(length * i / 200) for i in range(201)]
+            self.assertLessEqual(max(math.hypot(*q[2]) for q in seen), 3.0 + 1e-9)
+            self.assertLessEqual(max(math.hypot(*q[1]) for q in seen), 3.0 + 1e-9)
+            self.assertGreater(max(math.hypot(*q[2]) for q in seen), 1.0)
+
+    def test_head_swings_past_its_aim(self):
+        for seed in range(200):
+            rng = random.Random(seed)
+            catch, length = seed % 2 == 0, rng.choice((1.05, 4.0))
+            first, turn = motion.head_rates(rng, length, catch, seed % 4 == 1)
+            seen = [turn.at(length * i / 400) for i in range(401)]
+            self.assertLessEqual(max(abs(first + q[0][0]) for q in seen), 1.1 + 1e-6)
+            self.assertLessEqual(max(abs(q[1][0]) for q in seen), 6.0 + 1e-9)
+            self.assertGreater(max(abs(q[1][0]) for q in seen), 1.0)
+            self.assertLessEqual(max(abs(q[2][0]) for q in seen), 40.0 + 1e-6)
+            self.assertLess(min(abs(first + q[0][0]) for q in seen), 0.05)
+
     def test_wheels_roll_without_slipping(self):
         straight = motion.Path(0.0, 0.0, 0.7, motion.Blend([0.0], [(2 * math.cos(0.7), 2 * math.sin(0.7))]), motion.Blend([0.0], [(0.0,)]))
         self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (1, 0), (1, 0)), 2 * 0.5 / 0.1, places=3)

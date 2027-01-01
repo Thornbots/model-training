@@ -140,6 +140,50 @@ def spin_rates(rng, length, top=2 * 2 * math.pi, always=False):
     return kind, knots(rng, length, lambda: (rng.choice((-1, 1)) * rng.uniform(0.2 * top, top) if always else rng.uniform(-top, top),), SPIN_A_MAX, kind == 'steady')
 
 
+def brisk_rates(rng, length, top=3.0, limit=3.0):
+    """Start, stop or reverse along one line, again and again; the first change is in the middle of the first second or so."""
+    way, speed, hard = rng.uniform(-math.pi, math.pi), rng.uniform(0.3, 1.0) * top, rng.uniform(0.5, 1.0) * limit
+    states = [rng.choice((0.0, speed, speed))]
+    while len(states) < 3 + 2 * length:
+        new = rng.choice((0.0, speed, -speed))
+        if new != states[-1]:
+            states.append(new)
+    spans = [1.5 * abs(b - a) / hard for a, b in zip(states, states[1:])]
+    t = rng.uniform(0.25, 0.75) * min(length, 1.5) - spans[0] / 2
+    times, rates = [t], [states[0]]
+    for span, new in zip(spans, states[1:]):
+        if times[-1] > t:
+            times.append(times[-1] + rng.uniform(0.02, 0.4))
+            rates.append(rates[-1])
+        times.append(times[-1] + span)
+        rates.append(new)
+    return Blend(times, [(v * math.cos(way), v * math.sin(way)) for v in rates])
+
+
+def head_rates(rng, length, catch, reverse):
+    """(angle beside the aim at the first knot, turn rate) of a head that swings at 1-6 rad/s.
+
+    `catch`: it swings onto its aim, stays a while, looks away and comes back. Otherwise it swings from side to side past
+    its aim, with `reverse` without a rest between the swings."""
+    side, limit, fastest = rng.choice((-1, 1)), rng.uniform(15.0, 40.0), rng.uniform(2.0, 6.0)
+    at = first = side * rng.uniform(0.5, 1.0)
+    times, rates = [-rng.uniform(0.0, 0.25)], [(0.0,)]
+    while times[-1] < length:
+        goal = 0.0 if catch and at else -math.copysign(rng.uniform(0.3, 0.9), at) if at else rng.choice((-1, 1)) * rng.uniform(0.6, 1.1)
+        far = abs(goal - at)
+        rate = min(rng.uniform(0.6, 1.0) * fastest, math.sqrt(far * limit / 1.5), far / 0.08)
+        ease = max(0.08, 1.5 * rate / limit)  # at least 5 pictures: check_record.py compares rates between pictures
+        turn = (math.copysign(rate, goal - at),)
+        times += [times[-1] + ease, times[-1] + ease + max(1e-6, far / rate - ease), times[-1] + 2 * ease + max(1e-6, far / rate - ease)]
+        rates += [turn, turn, (0.0,)]
+        at = goal
+        rest = rng.uniform(0.4, 1.2) if catch and not at else 0.0 if catch or reverse else rng.uniform(0.05, 0.4)
+        if rest:
+            times.append(times[-1] + rest)
+            rates.append((0.0,))
+    return first, Blend(times, rates)
+
+
 class Roll:
     """Turn of a wheel that rolls without slipping as its robot follows `path`.
 

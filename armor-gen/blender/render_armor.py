@@ -80,6 +80,7 @@ RIG_YAW = PROFILE.get('rig_yaw_jitter_rad')
 RIG_PITCH = PROFILE.get('rig_pitch_jitter_rad')
 MB_P = PROFILE.get('motion_blur_p', 0.22)
 FOURS, CLOSE = PROFILE.get('fours') or 0.0, PROFILE.get('close') or 0.0
+CAMERA = PROFILE.get('camera') or {}  # shares of clips with a fast head, `standing` or `driving`, and of driving ones that are `brisk`
 MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
 OCCLUDER_P = PROFILE.get('occluder_p')
@@ -2719,11 +2720,12 @@ def sequence_scene(rng, room):
     clear = lambda q, k: all(apart(q, f) > f[2] + 0.3 for f in fixed) and all(apart(q, m[k]) > clearance for m in movers)
     still = motion.Blend([0.0], [(0.0, 0.0)])
 
-    def camera(rng, moving):
+    def camera(rng, moving, brisk=False):
         for attempt in range(200):
             drive = still
             while moving and drive is still and attempt < 150:
-                kind, drive = motion.drive_rates(rng, length, 3.0 * (1 - attempt / 150))
+                top = 3.0 * (1 - attempt / 150)
+                kind, drive = ('brisk', motion.brisk_rates(rng, length, top)) if brisk else motion.drive_rates(rng, length, top)
                 drive = still if kind == 'still' else drive
             path = motion.Path(*eye, 0.0, drive, motion.Blend([0.0], [(0.0,)]))
             here = middle_of(path)
@@ -2761,6 +2763,17 @@ def sequence_scene(rng, room):
             sway=[(rng.uniform(0.0, 0.012) * (moving or jump), rng.uniform(1.0, 6.0), rng.uniform(0, 6.3)) for _ in range(3)],
             z=rng.uniform(0.20, 0.70), roll=math.radians(rng.uniform(-12, 12) if rng.random() < 0.06 else rng.gauss(0, 1.7)),
             pitch=rng.uniform(-0.16, 0.16) if rng.random() < 0.3 else 0.0))
+    if CAMERA and not jump:  # own random stream: robots, and the clips that are not picked, stay as they were
+        own, look = random.Random(f'{a.seed}-{cur_scene_idx}-camera'), seq['looks'][0]
+        pick, driving = own.random(), CAMERA.get('driving', 0.0)
+        head = 'driving' if pick < driving else 'standing' if pick < driving + CAMERA.get('standing', 0.0) else None
+        brisk = (moving or head == 'driving') and head != 'standing' and own.random() < CAMERA.get('brisk', 0.0)
+        if head or brisk:
+            seq['eye'][0] = camera(own, head != 'standing', brisk)
+        if head:
+            catch = own.random() < (0.5 if head == 'driving' else 0.25)
+            look['first'], look['turn'] = motion.head_rates(own, length, catch, brisk or own.random() < 0.5)
+            look['mode'] = 'catch' if catch else 'swing'
     seq.update(id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=rng.uniform(66.5, 71.5), twins=twins)
     # Walls may hide the first robot for a while, never for most of the time.
     if live and not jump:
@@ -2859,7 +2872,7 @@ def sequence_eye(n, t):
         c = path.at(when)
         return math.atan2(p.y - c['y'], p.x - c['x']), math.atan2(p.z - look['z'], math.hypot(p.x - c['x'], p.y - c['y']))
     middle = seq['length'] / 2 if not seq['jump'] else t
-    if look['mode'] == 'follow':
+    if look['mode'] in ('follow', 'catch') and look['target']:
         yaw, up = bearing(look['target'], t - look['lag'])
     elif look['target']:
         yaw, up = bearing(look['target'], middle)
@@ -2871,6 +2884,8 @@ def sequence_eye(n, t):
             yaw += size * math.cos(math.pi * (t - centre) / width) ** 2 if abs(t - centre) < width / 2 else 0.0
     else:
         yaw, up = look['face'], -0.03
+    if look['mode'] in ('catch', 'swing'):
+        yaw += look['first'] + look['turn'].at(t)[0][0]
     sway = [amp * math.sin(2 * math.pi * f * t + ph) for amp, f, ph in look['sway']]
     yaw, up, roll = yaw + look['off'][0] + sway[0], max(-0.26, min(0.26, up + look['off'][1] + look['pitch'])) + sway[1], look['roll'] + sway[2]
     return loc, Matrix.Rotation(yaw - math.pi / 2, 3, 'Z') @ Matrix.Rotation(math.pi / 2 + up, 3, 'X') @ Matrix.Rotation(roll, 3, 'Z')

@@ -288,6 +288,10 @@ pub struct Profile {
     /// With `sequence`: share of scenes on each real field: `arcc_2026`, `arcc_s2`. The others are halls and rooms.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, f64>,
+    /// With `sequence`: shares of clips whose head swings fast, with the camera `standing` or `driving`, and the share of
+    /// clips with a driving camera in which it starts, stops or reverses (`brisk`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera: BTreeMap<String, f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -526,7 +530,11 @@ impl Config {
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
                 || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
-                || (p.close.is_some() || !p.fields.is_empty()) && p.sequence.is_none()
+                || (p.close.is_some() || !p.fields.is_empty() || !p.camera.is_empty()) && p.sequence.is_none()
+                || p.camera
+                    .iter()
+                    .any(|(k, v)| !["standing", "driving", "brisk"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
+                || ["standing", "driving"].iter().filter_map(|k| p.camera.get(*k)).sum::<f64>() > 1.0
                 || p.fields.values().sum::<f64>() > 1.0
                 || p.fields
                     .iter()

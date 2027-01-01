@@ -40,6 +40,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.seq_dim]
 robots = ["known"]
 sequence = 16
@@ -47,6 +48,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.seq64]
 bright = true
 robots = ["known"]
@@ -55,6 +57,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.seq64_dim]
 robots = ["known"]
 sequence = 64
@@ -62,6 +65,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.mid]
 bright = true
 robots = ["known"]
@@ -70,6 +74,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.long]
 bright = true
 robots = ["known"]
@@ -78,6 +83,7 @@ depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
 close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 [profiles.still]
 bright = true
 robots = ["known"]
@@ -140,6 +146,7 @@ sequence = 120
 depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
 [profiles.clip_new]
 hdri = "heldout"
 heldout = true
@@ -149,6 +156,7 @@ sequence = 120
 depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
 [profiles.film_known]
 hdri = "heldout"
 heldout = true
