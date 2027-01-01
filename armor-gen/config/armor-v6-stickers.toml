@@ -601,7 +601,7 @@ structures = true
 [[splits]]
 name = "old6_close"
 profile = "x6_close"
-count = 3000
+count = 6000
 seed = 5920
 [[splits]]
 name = "old6_hard"
@@ -616,7 +616,7 @@ seed = 5922
 [[splits]]
 name = "old6_mix"
 profile = "x6_mix"
-count = 1800
+count = 6000
 seed = 5923
 [[splits]]
 name = "old_test_sym_close"
@@ -640,3 +640,70 @@ name = "old_gate2_hard"
 profile = "match_hard_heldout"
 count = 800
 seed = 5217
+
+# Steep and small panels, some of them bases and outposts, for v6's later rounds.
+[profiles.x7_steep]              # turned 60 to 87 degrees, 0.7 to 4 m away
+bright = true
+hard = true
+symbols = 0.35
+rig_share = 0.20
+rig_yaw_jitter_rad = 1.25
+rig_pitch_jitter_rad = 0.40
+distance_bands = [[1.0, 2.5, 5.0]]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+reach = [[0.20, 60.0, 75.0, 0.7, 4.0], [0.25, 75.0, 80.0, 0.7, 4.0], [0.35, 80.0, 85.0, 0.7, 4.0], [0.20, 85.0, 87.0, 0.7, 4.0]]
+[profiles.x7_small]              # turned up to 60 degrees, 3 to 8 m away
+bright = true
+hard = true
+symbols = 0.65
+distance_bands = [[1.0, 2.5, 5.0]]
+motion_blur_p = 0.35
+motion_blur_scale = 1.8
+reach = [[0.5, 0.0, 60.0, 3.0, 5.5], [0.5, 0.0, 60.0, 5.5, 8.0]]
+
+[[splits]]
+name = "old7_steep"
+profile = "x7_steep"
+count = 6000
+seed = 5930
+[[splits]]
+name = "old7_small"
+profile = "x7_small"
+count = 6000
+seed = 5931
+[[splits]]
+name = "old_fin_std"
+profile = "val"
+count = 800
+seed = 5951
+[[splits]]
+name = "old_fin_hard"
+profile = "match_hard_heldout"
+count = 400
+seed = 5952
+[[splits]]
+name = "old_fin_reach"
+profile = "reach_heldout"
+count = 800
+seed = 5953
+[[splits]]
+name = "old_fin_structures"
+profile = "structures_heldout"
+count = 400
+seed = 5954
+[[splits]]
+name = "old_fin_sym_close"
+profile = "sym_close_heldout"
+count = 400
+seed = 5955
+[[splits]]
+name = "old_fin_sym_mix"
+profile = "sym_mix_heldout"
+count = 400
+seed = 5956
+[[splits]]
+name = "old_fin_tiles"
+profile = "tiles_heldout"
+count = 400
+seed = 5957
