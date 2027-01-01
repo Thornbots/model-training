@@ -18,6 +18,11 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import motion
+import record
+import robots
+
 p = argparse.ArgumentParser()
 p.add_argument('--manifest', required=True, type=Path)
 p.add_argument('--split', required=True)
@@ -93,6 +98,10 @@ TURN_COS = math.cos(math.radians(PROFILE['label_turn'])) if PROFILE.get('label_t
 TURN_MIN_PX = PROFILE.get('label_min_px') or 5.0  # and at least this wide and tall
 REACH = PROFILE.get('reach')  # [[share, turn from, to in degrees, distance from, to in m], ...]: aim each view at one lit panel
 OVEREXPOSED = PROFILE.get('overexposed', False)
+ROBOTS = [n for g in PROFILE.get('robots') or [] for n in robots.GROUPS.get(g, [g])]  # designs or groups from robots.py: every robot panel is on one of these, and record/ and mask/ are written
+SEQUENCE = PROFILE.get('sequence') or 0  # pictures per scene that follow one another in time
+FRAME_S = PROFILE.get('frame_s') or 1 / 60  # seconds between them; over 0.1 the camera also jumps
+DEPTH = PROFILE.get('depth') or 0.0  # share of scenes with depth/
 FAVOUR = PROFILE.get('favour_classes') or []
 YAW_J = RIG_YAW if RIG_YAW is not None else 0.55
 PITCH_J = RIG_PITCH if RIG_PITCH is not None else 0.28
@@ -116,7 +125,7 @@ FACE_MIX = sorted(M['face_mix'].items())
 
 end_index = a.end_index if a.end_index is not None else a.count
 a.output.mkdir(parents=True, exist_ok=True)
-for sub in ('images', 'labels', 'truth'):
+for sub in ('images', 'labels', 'truth') + (('record', 'mask') if ROBOTS else ()) + (('depth',) if DEPTH else ()):
     (a.output / sub).mkdir(exist_ok=True)
 
 bpy.ops.object.select_all(action='SELECT')
@@ -176,6 +185,8 @@ cam.data.sensor_fit = 'HORIZONTAL'
 cam.data.sensor_width = 36
 cam.data.lens = 36 / (2 * math.tan(math.radians(69 / 2)))
 s.camera = cam
+maps = record.Maps(s, a.output) if ROBOTS and not cli.truth_only else None
+s.render.use_persistent_data = bool(ROBOTS)  # keep meshes and textures loaded between the views of a scene
 
 def material(name, color, emission=0.0, roughness=0.5, metallic=0.0, specular=0.5, coat=0.0):
     m = bpy.data.materials.new(name)
@@ -404,8 +415,8 @@ class LedSlot:
         self.img = bpy.data.images.new(f'led-{i}', self.nx, self.ny, float_buffer=True, is_data=True)
         self.mat = material(f'led-window-{i}', (0.01, 0.01, 0.012), roughness=0.1)
         nd, lk = self.mat.node_tree.nodes, self.mat.node_tree.links
-        tex = nd.new('ShaderNodeTexImage')
-        tex.image = self.img
+        tex = self.tex = nd.new('ShaderNodeTexImage')
+        tex.image, self.spare = self.img, None
         tex.extension = 'EXTEND'
         bs = nd.get('Principled BSDF')
         lk.new(tex.outputs['Color'], bs.inputs['Emission Color'])
@@ -426,6 +437,9 @@ class LedSlot:
         view = s.view_settings
         if d['colour'][2] == 1.0 and view.view_transform == 'Standard':
             px[..., 1] = np.minimum(px[..., 1], BLUE_GREEN_MAX / 2.0 ** view.exposure)
+        if s.render.use_persistent_data:  # Cycles keeps an image it has loaded, so each view gets the other one of two
+            self.img, self.spare = self.spare or bpy.data.images.new(self.img.name + '-b', self.nx, self.ny, float_buffer=True, is_data=True), self.img
+            self.tex.image = self.img
         self.img.pixels.foreach_set(px.ravel())
         self.img.update()
 
@@ -722,7 +736,7 @@ def attach_panel(parent, mount_loc, mount_rot, cls, color, identity, use_large, 
     """Instance the class's glTF panel on a mount; face_set False means the first in face_mix."""
     assert not blank and not use_large and identity in range(6), f'Invalid armor face: identity={identity}'
     face_set = face_set or FACE_MIX[0][0]
-    if SYMBOLS and lit and not parent.get('own_class'):
+    if SYMBOLS and lit and not parent.get('own_class') and not ROBOTS:
         # One draw per robot. The labels take the class from the panel, see panel_class.
         draw = random.Random(f'{a.seed}-{cur_scene_idx}-{parent.location.x:.4f}-{parent.location.y:.4f}-symbol')
         if draw.random() < SYMBOLS:
@@ -875,6 +889,82 @@ def build_aluminum_robot(location, yaw, spin, color, rng, lit=True):
     return robot, w_len, w_wid, z_base + 0.115
 
 
+bots = []  # every robot of the current scene with its four panels front, left, back, right
+
+
+def make_robot(location, yaw, color, cls, rng, lit=True, spin=0.0, parent=None):
+    """A robot from ROBOTS with four panels of one number and colour; returns (root, its entries for `pending`)."""
+    identity, design = cls % 4, robots.pick(rng, ROBOTS, cls % 4)
+    bmat, fmat = rng.choice(bar_mats[color]) if lit else unlit_bar_mat, rng.choice(frame_mats)
+    if design == 'sentry_cad':
+        root = build_sentry_robot(location, yaw, 0.0, color, rng, lit=lit)
+        root.scale = (rng.uniform(0.96, 1.06),) * 3
+        mounts, axis = [dict(xyz=x, rpy=q) for x, q in SENTRY_MOUNTS], SENTRY_MOUNTS[0][1][2]
+        yaw_joint = next(o for o in root.children if o.name.startswith('head yaw'))
+        yaw_joint.scale = (1, 1, 1)
+        pitch_joint = next(o for o in yaw_joint.children if o.name.startswith('head pitch'))
+    else:
+        root, axis = empty(f'bot-{design}', None, location, (0, 0, yaw)), 0.0
+        lamp = rng.choice(bar_mats[color]) if lit else unlit_bar_mat
+        mounts, yaw_joint, pitch_joint = robots.build(design, root, rng, color, lit, lamp, prop_mats['screen_bright'], distractor_mats[1:6])
+    root['design'] = design
+    if parent:
+        root.parent = parent
+    for frame, offset in ((0, -1), (1, 0), (2, 1)) if spin else ():
+        root.rotation_euler.z = yaw + offset * spin
+        root.keyframe_insert(data_path='rotation_euler', frame=frame)
+    if spin:
+        s.frame_set(1)
+    entries = []
+    for m in mounts:
+        panel, fs = attach_panel(root, m['xyz'], m['rpy'], cls, color, identity, False, False, False, bmat, fmat, lit=lit)
+        entries.append((root, cls, color, identity, fs, lit, panel))
+    bot = dict(id=len(bots) + 1, root=root, design=design, cls=cls, color=color, lit=lit, kind='old' if STICKER else 'led', axis=axis,
+               panels=[e[6] for e in entries], yaw=yaw_joint, pitch=pitch_joint, motion=dict(v=(0.0, 0.0, 0.0), a=(0.0, 0.0, 0.0), w=0.0, wa=0.0))
+    bpy.context.view_layer.update()
+    record.register(bot)
+    for o in [root, *root.children_recursive]:
+        o.pass_index = bot['id']
+    bots.append(bot)
+    return root, entries
+
+
+def still_motion():
+    """Speeds of a single picture, from the movement its blur shows. Acceleration is 0."""
+    if not s.render.use_motion_blur:
+        return
+    half, seen = s.render.motion_blur_shutter / 2, []
+    for off in (-half, half):
+        s.frame_set(1 if off > 0 else 0, subframe=off if off > 0 else 1 + off)
+        seen.append([(b['root'].matrix_world.translation.copy(), b['root'].matrix_world.to_euler('XYZ').z) for b in bots])
+    s.frame_set(1)
+    for b, (p0, y0), (p1, y1) in zip(bots, *seen):
+        b['motion'] = dict(v=tuple((p1 - p0) / EXPOSURE_S), a=(0.0, 0.0, 0.0), w=math.remainder(y1 - y0, 2 * math.pi) / EXPOSURE_S, wa=0.0)
+
+
+def scene_record(pending, truth, img_w, img_h, hfov):
+    """The record of this picture, before rendering. See record.py."""
+    still_motion() if not SEQUENCE else None
+    graph = depsgraph_now()
+    k = record.intrinsics(cam, graph, img_w, img_h)
+    view = lambda panel: window_view(panel, graph, img_w, img_h)[0]
+    out = dict(schema=record.SCHEMA, split=SPLIT['name'], index=index, width=img_w, height=img_h,
+               camera=dict(K=dict(zip(('fx', 'fy', 'cx', 'cy'), (round(v, 5) for v in k))), distortion=None, T_world_cam=record.rows(cam.matrix_world @ record.CV), velocity_world=None, spin_cam=None),
+               exposure_s=EXPOSURE_S if s.render.use_motion_blur else 0.0,
+               robots=[record.robot_entry(b, cam, s, graph, k, img_w, img_h, belongs_to, view, lambda q: labelled(q, truth), bar_ends, BOX_LOCAL) for b in bots if not b['root'].hide_render])
+    towers = {}
+    for root, cls, color, _, _, _, panel in pending:
+        if root not in [b['root'] for b in bots]:
+            towers.setdefault(root.name, []).append(dict(class_id=cls, T_world_panel=record.rows(record.rigid(panel.matrix_world)), labelled=labelled(panel, truth)))
+    out['structures'] = [dict(name=k_, panels=v) for k_, v in towers.items()]
+    return out
+
+
+def near_robot(loc, gap=0.62):
+    """True if a camera at loc would be inside or touching a robot."""
+    return any((b['root'].matrix_world.translation - loc).to_2d().length < gap for b in bots)
+
+
 def build_rune_distractor(location, yaw, color, rng):
     """Unlabelled Base/Outpost Rune panel with vertical bars + white pyramid emblem (negative distractor)."""
     rune = empty('rune-distractor', location=location, rotation=(0, 0, yaw))
@@ -1020,6 +1110,12 @@ def evaluate_pending(pending, img_w, img_h):
     return labels, truth, clipped_actors
 
 
+def owner(panel):
+    """What carries a panel, for pictures with a record."""
+    bot = next((b for b in bots if panel in b['panels']), None) if ROBOTS else None
+    return dict(robot=bot['id'], on=bot['design']) if bot else dict(on='structure') if ROBOTS else {}
+
+
 def label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_w, img_h):
     """One panel's YOLO-pose line and truth entry."""
     x0, y0, x1, y1 = box
@@ -1033,7 +1129,7 @@ def label_entry(cls, color, identity, face_set, panel, uv, visibility, box, img_
     normal = (panel.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
     normal_cam = cam.matrix_world.to_quaternion().inverted() @ normal
     return label, dict(
-        class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set,
+        class_id=cls, identity=identity, colour=('blue', 'red')[color], face=face_set, **owner(panel),
         keypoints_camera=[camera_point(point) for point in pts], visibility=visibility,
         position=camera_point(panel.matrix_world @ Vector((0, 0, bar_ends(panel)[0].z))), normal=[normal_cam.x, -normal_cam.y, -normal_cam.z],
         pattern=panel.get('led_kind'),
@@ -1116,7 +1212,7 @@ def add_left_out(pending, labels, truth, img_w, img_h):
             labels.append(label)
             truth.append(dict(entry, visible_share=round(share, 3), visible_px2=round(px2, 1)))
             continue
-        skipped.append(dict(class_id=cls, identity=identity, colour=('blue', 'red')[color], distance=(o - cam.location).length,
+        skipped.append(dict(class_id=cls, identity=identity, colour=('blue', 'red')[color], **owner(panel), distance=(o - cam.location).length,
                             turned_degrees=round(math.degrees(math.acos(min(1.0, facing))), 1), box=box, seen_box=seen, visible_share=round(share, 3), visible_px2=round(px2, 1), ignore=round(px2, 1) >= IGNORE_MIN_PX2))
     return skipped, lit_in_view
 
@@ -1212,6 +1308,12 @@ def set_emission(mat, value):
 def match_robot(rng, loc, yaw, cls, lit, indicator):
     """One robot with a panel on each side; returns its record for the view code."""
     color, identity = divmod(cls, 4)
+    if ROBOTS:
+        robot, panels = make_robot(loc, yaw, color, cls, rng, lit)
+        if lit and indicator:
+            for q in panels:
+                cube('indicator-bar', (0, 0.0625 + indicator[1], 0.002), (indicator[0], indicator[2], 0.010), indicator_mat, q[6])
+        return dict(robot=robot, panels=panels, lit=lit, color=color, loc=Vector(loc), yaw=yaw)
     kind = rng.choice(('aluminum', 'boxy', 'sentry'))
     if kind == 'sentry':
         robot = build_sentry_robot(loc, yaw, 0.0, color, rng, lit=lit)
@@ -1586,8 +1688,12 @@ def reach_view(rng, pending, img_w, img_h, room, roll, blur):
         if pick < 0:
             break
     lit, ok = [q[6] for q in pending if q[5]], False
+    attempt_rng = rng.random() if ROBOTS else 0.0
     for attempt in range(150):
         target = rng.choice(lit)
+        if ROBOTS and SYMBOLS:
+            group = [q for q in lit if (panel_class(q)[1] > 3) == (attempt_rng < SYMBOLS)]
+            target = rng.choice(group or lit)
         depsgraph_now()
         pos = target.matrix_world @ Vector((0, 0, bar_ends(target)[0].z))
         normal = (target.matrix_world.to_3x3().inverted().transposed() @ Vector((0, 0, 1))).normalized()
@@ -1604,7 +1710,7 @@ def reach_view(rng, pending, img_w, img_h, room, roll, blur):
         aim = pos + flat * rng.uniform(-0.3, 0.3) * dist + Vector((0, 0, rng.uniform(-0.12, 0.12) * dist))
         cam.animation_data_clear()
         set_camera(loc, aim_camera(loc, aim, roll).to_euler('XYZ'), blur)
-        if close_from_above(loc) or any((q[6].matrix_world.translation - loc).length < 0.45 for q in pending) or covered_share(target, depsgraph_now()) > 0.4:
+        if close_from_above(loc) or any((q[6].matrix_world.translation - loc).length < 0.45 for q in pending) or ROBOTS and near_robot(loc) or covered_share(target, depsgraph_now()) > 0.4:
             continue
         labels, truth, clipped = evaluate_pending(pending, img_w, img_h)
         ok = not clipped and labelled_at(pos, truth)
@@ -1846,7 +1952,7 @@ def station(rng, kind):
     """A shelf, table, case stack or floor group at the origin, front towards -y. Returns (root, width, depth)."""
     root = empty(f'obj-{kind}')
     if kind == 'sign':
-        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('marks',) * 10 * MARKS + ('base', 'base', 'outpost', 'outpost') * STRUCTURES + ('plates',) * 6 * (STRUCTURES and SYMBOLS > 0))
+        kind = rng.choice(('screen', 'badge') + ('tile',) * 3 * TILES + ('marks',) * 10 * MARKS + ('base', 'base', 'outpost', 'outpost') * STRUCTURES + ('plates',) * 6 * (STRUCTURES and SYMBOLS > 0 and not ROBOTS) + ('base', 'outpost') * 3 * (STRUCTURES and SYMBOLS > 0 and bool(ROBOTS)))
         if kind == 'plates':
             return root, *loose_plates(rng, root)
         if kind in ('base', 'outpost'):
@@ -2072,7 +2178,7 @@ def tower(rng, root, kind):
     color = rng.randrange(2)
     cls, identity = STRUCTURE_CLASS[color, kind], 4 if kind == 'base' else 5
     root['own_class'] = True
-    if SYMBOLS and rng.random() < 0.6:  # a tower must not give its plates away: any number, or the other symbol
+    if SYMBOLS and not ROBOTS and rng.random() < 0.6:  # a tower must not give its plates away: any number, or the other symbol
         cls, identity = any_class(rng, color, 0.3)
     shell = material('obj-tower', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075), (0.35, 0.35, 0.34))), roughness=rng.uniform(0.35, 0.8))
     lamp = rng.choice(bar_mats[color]) if STICKER else material('obj-tower-lamp', ((0.02, 0.3, 1.0), (1.0, 0.07, 0.03))[color], emission=math.exp(rng.uniform(math.log(1.5), math.log(30))), roughness=0.4)
@@ -2109,6 +2215,25 @@ def tower(rng, root, kind):
     return size
 
 
+def add_tower(rng, pending, eye, ahead, right, dist):
+    """A base or outpost with its own symbols beside the robots, in most scenes that need symbols."""
+    if rng.random() > min(1.0, 1.5 * SYMBOLS):
+        return
+    objs.update(items=[], panels=[])
+    for _ in range(40):
+        loc = eye + ahead * rng.uniform(max(1.3, dist * 0.7), max(2.2, dist * 1.5)) + right * rng.uniform(-0.4, 0.4) * max(1.5, dist)
+        loc.z = 0.0
+        if not near_robot(loc, 1.0) and (loc - eye).to_2d().length > 1.2:
+            break
+    else:
+        return
+    root = empty('obj-tower-root')
+    tower(rng, root, rng.choice(('base', 'outpost')))
+    root.location, root.rotation_euler.z = loc, math.atan2(eye.y - loc.y, eye.x - loc.x) + math.pi / 2 + rng.uniform(-0.9, 0.9)
+    bpy.context.view_layer.update()
+    pending.extend(objs['panels'])
+
+
 def object_scene(rng, index, room):
     """Objects in a room or on open floor, plus lit robots in every second scene. Fills objs and returns pending."""
     objs.update(items=[], stations=[], robots=[], panels=[])
@@ -2142,7 +2267,7 @@ def object_scene(rng, index, room):
             x += w + rng.uniform(0.08, 0.7)
         root.location, root.rotation_euler = loc, (0, 0, yaw)
         objs['stations'].append(dict(loc=loc, radius=radius, yaw=yaw, wall=i < row, half=(w / 2, d / 2)))
-    lits = ([True] * rng.choice((1, 1, 2)) if index % 2 == 0 else []) + [False] * (rng.random() < 0.35)
+    lits = ([True] * rng.choice((1, 2, 2, 3) if ROBOTS and SYMBOLS else (1, 1, 2)) if index % 2 == 0 else []) + [False] * (rng.random() < 0.35)
     first = (index // 2 * 3) % 8
     for i, lit in enumerate(lits):
         for _ in range(60):
@@ -2153,6 +2278,8 @@ def object_scene(rng, index, room):
             if all((loc - o['loc']).length > o['radius'] + 0.42 for o in objs['stations']) and all((loc - r['loc']).length > 0.75 for r in objs['robots']):
                 break
         else:
+            continue
+        if ROBOTS and near_robot(loc, 0.80):
             continue
         rb = match_robot(rng, loc, rng.uniform(-math.pi, math.pi), (first + 5 * i) % 8, lit, None)
         objs['robots'].append(rb)
@@ -2254,7 +2381,232 @@ def overexpose(rng, lit):
     return round(share, 3)
 
 
-vps = max(1, a.views_per_scene)
+# --- Sequence profile -------------------------------------------------------
+# Robots and the camera drive and turn on exact smooth paths (motion.py). Every picture shows the movement of its own
+# exposure. Own random streams.
+seq = {}
+
+
+def apart(p, q):
+    return math.hypot(p[0] - q[0], p[1] - q[1])
+
+
+def sequence_times(length):
+    """Times to test for collisions: every 1/30 s and the last picture."""
+    return [i / 30 for i in range(int(length * 30) + 1)] + [length]
+
+
+def sequence_scene(rng, room):
+    """Robots on paths, walls, posts and ramps between them, and a moving camera; returns pending."""
+    length, jump = (SEQUENCE - 1) * FRAME_S, FRAME_S > 0.1
+    times = sequence_times(length)
+    bound = (room[0] - 0.55, -6.5, room[1] - 0.6) if room else (7.5, -7.5, 7.5)
+    inside = lambda x, y, gap: abs(x) < bound[0] - gap and bound[1] + gap < y < bound[2] - gap
+    fixed, movers, pending = [], [], []  # (x, y, radius); lists of positions over `times`
+    eye = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5))
+    lit = rng.choices((0, 1, 2, 3, 4), (3, 27, 35, 23, 12))[0]
+    lits = [True] * lit + [False] * rng.choices((0, 1, 2), (70, 25, 5))[0]
+    near = math.exp(rng.uniform(math.log(1.1), math.log(7.5)))
+
+    # A ramp carries one robot; its plane tilts up to 15 degrees.
+    plane = None
+    if lit and rng.random() < 0.22:
+        tilt, turn, half = math.radians(rng.uniform(4, 15)), rng.uniform(-math.pi, math.pi), (1.3, 1.1)
+        for _ in range(60):
+            bearing, d = math.pi / 2 + rng.uniform(-0.4, 0.4), rng.uniform(2.6, 6.0)
+            x, y = eye[0] + d * math.cos(bearing), eye[1] + d * math.sin(bearing)
+            if inside(x, y, 1.4):
+                rise = half[0] * math.sin(tilt) + 0.01
+                plane = empty('ramp-plane', None, (x, y, rise), (Matrix.Rotation(turn, 3, 'Z') @ Matrix.Rotation(-tilt, 3, 'Y')).to_euler())
+                lx, hi = half[0] * math.cos(tilt), 2 * half[0] * math.sin(tilt)
+                raw_mesh('ramp', [(-lx, -half[1], 0), (lx, -half[1], 0), (lx, half[1], 0), (-lx, half[1], 0), (-lx, -half[1], 0.01), (lx, -half[1], hi + 0.01), (lx, half[1], hi + 0.01), (-lx, half[1], 0.01)],
+                         [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [rng.choice(list(arena_mats.values())[:6] + wall_mats)], location=(x, y, 0), rotation=(0, 0, turn))
+                fixed.append((x, y, 1.75))
+                break
+
+    # Walls, boxes and posts that hide robots for a while.
+    for _ in range(rng.choice((0, 1, 1, 2, 3))):
+        for _ in range(20):
+            d, side = rng.uniform(0.35, 0.8) * max(2.4, near), rng.uniform(-0.45, 0.45)
+            x, y = eye[0] + d * side, eye[1] + d
+            kind = rng.choice(('post', 'wall', 'low', 'box'))
+            size = dict(post=(rng.uniform(0.03, 0.12),) * 2 + (rng.uniform(0.6, 1.8),), wall=(rng.uniform(0.4, 1.3), 0.08, rng.uniform(0.35, 0.9)),
+                        low=(rng.uniform(0.6, 1.8), 0.10, rng.uniform(0.10, 0.30)), box=(rng.uniform(0.3, 0.6), rng.uniform(0.3, 0.6), rng.uniform(0.25, 0.7)))[kind]
+            radius = math.hypot(*size[:2]) / 2
+            if inside(x, y, 0.3) and apart((x, y), eye) > radius + 1.0 and all(apart((x, y), q) > radius + q[2] + 0.1 for q in fixed):
+                cube(f'seq-{kind}', (x, y, size[2] / 2), size, rng.choice(wall_mats + chassis_mats + [prop_mats['cardboard'], prop_mats['metal_rack']]), rotation=(0, 0, rng.uniform(-0.7, 0.7)))
+                fixed.append((x, y, radius))
+                break
+
+    seq.update(bots=[], length=length, jump=jump, aim=None)
+    number = rng.randrange(8)
+    for i, on in enumerate(lits):
+        cls = (number + 5 * i) % 8 if rng.random() < 0.8 else rng.randrange(8)
+        ramp = plane if plane and i == 0 else None
+        for attempt in range(160):
+            slow = max(0.0, 1.0 - attempt / 120)  # give up speed rather than the robot
+            kind, drive = motion.drive_rates(rng, length, (4.0 if not ramp else 1.5) * slow)
+            turning, spin = motion.spin_rates(rng, length)
+            if not on and rng.random() < 0.7:
+                kind, drive, turning, spin = 'still', motion.Blend([0.0], [(0.0, 0.0)]), 'still', motion.Blend([0.0], [(0.0,)])
+            if ramp:
+                x, y = rng.uniform(-0.8, 0.8), rng.uniform(-0.6, 0.6)
+            else:
+                d = near + 0.27 if i == 0 else math.exp(rng.uniform(math.log(1.2), math.log(8.0)))
+                bearing = math.pi / 2 + rng.uniform(-0.45, 0.45) * (1 if i == 0 or rng.random() < 0.75 else 2)
+                x, y = eye[0] + d * math.cos(bearing), eye[1] + d * math.sin(bearing)
+            path = motion.Path(x, y, rng.uniform(-math.pi, math.pi), drive, spin)
+            # Anywhere along its path may be the moment the sequence starts from: shift so that the middle is at x, y.
+            middle = path.at(length / 2)
+            path.start = (2 * x - middle['x'], 2 * y - middle['y'])
+            track = [(q['x'], q['y']) for q in map(path.at, times)]
+            if ramp:
+                if all(abs(px) < 1.0 and abs(py) < 0.8 for px, py in track):
+                    break
+                continue
+            if all(inside(*q, 0.45) and apart(q, eye) > 0.70 and all(apart(q, f) > f[2] + 0.48 for f in fixed) for q in track) and all(apart(q, w) > 0.85 for m in movers for q, w in zip(track, m)):
+                movers.append(track)
+                break
+        else:
+            continue
+        robot, entries = make_robot((0, 0, 0), 0.0, cls // 4, cls, rng, on, parent=ramp)
+        pending.extend(entries)
+        bot = bots[-1]
+        # Half the turrets hold their heading while the body spins under them; those keep the barrel clear all round.
+        hold = bot['design'] != 'lifter' and rng.random() < 0.5
+        if hold:
+            bot['pitch'].rotation_euler.y = min(bot['pitch'].rotation_euler.y, 0.0)
+        seq['bots'].append(dict(bot=bot, path=path, hold=hold, head=bot['yaw'].rotation_euler.z, sweep=rng.uniform(-1.5, 1.5) if rng.random() < 0.4 else 0.0, plane=ramp, drive=kind, turning=turning))
+    bpy.context.view_layer.update()
+
+    # Camera: height, lens and mount angle stay; it drives, and follows a robot, sweeps or looks ahead.
+    def camera(rng, start, calm):
+        for attempt in range(200):
+            x, y = start if not jump else (rng.uniform(-3, 3), rng.uniform(-5, 4))
+            drive = motion.drive_rates(rng, length, 3.0 * max(0.0, 1 - attempt / 150))[1]
+            path = motion.Path(x, y, 0.0, drive, motion.Blend([0.0], [(0.0,)]))
+            track = [(q['x'], q['y']) for q in map(path.at, times)]
+            if jump:
+                if not inside(x, y, 0.3) or any(apart((x, y), f) < f[2] + 0.3 for f in fixed) or any(apart((x, y), q) < 0.70 for m in movers for q in m):
+                    continue
+                return path
+            if all(inside(*q, 0.3) and all(apart(q, f) > f[2] + 0.3 for f in fixed) for q in track) and all(apart(q, w) > 0.70 for m in movers for q, w in zip(track, m)):
+                return path
+        return motion.Path(*start, 0.0, motion.Blend([0.0], [(0.0, 0.0)]), motion.Blend([0.0], [(0.0,)]))
+
+    seq.update(eye=[camera(rng, eye, False) for _ in range(SEQUENCE if jump else 1)], id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=rng.uniform(66.5, 71.5))
+    live = [q for q in seq['bots'] if q['bot']['lit']] or seq['bots']
+    seq['looks'] = []
+    for _ in seq['eye']:
+        mode = rng.choices(('follow', 'sweep', 'ahead'), (65, 20, 15))[0] if live else 'ahead'
+        seq['looks'].append(dict(
+            mode=mode, target=rng.choice(live) if live and rng.random() < 0.3 else live[0] if live else None, lag=rng.uniform(0.02, 0.18), off=(rng.uniform(-0.38, 0.38), rng.uniform(-0.18, 0.12)),
+            rate=rng.choice((-1, 1)) * rng.uniform(0.3, 4.0), sway=[(rng.uniform(0.0, 0.012), rng.uniform(1.0, 6.0), rng.uniform(0, 6.3)) for _ in range(3)],
+            z=rng.uniform(0.22, 0.65) if rng.random() < 0.8 else rng.uniform(0.65, 1.5), roll=math.radians(rng.uniform(-13, 13) if rng.random() < 0.22 else rng.uniform(-3, 3)),
+            pitch=rng.uniform(-0.18, 0.18) if rng.random() < 0.3 else 0.0))
+    # Walls may hide the first robot for a while, never for most of the time.
+    if live and not jump:
+        hidden, walls = 0, set()
+        for k in range(7):
+            when = length * k / 6
+            sequence_robot(live[0], when)
+            graph = depsgraph_now()
+            for height in (0.15, 0.35):
+                goal = live[0]['bot']['root'].matrix_world @ Vector((0, 0, height))
+                ray = goal - sequence_eye(0, when)[0]
+                hit, _, _, _, obj, _ = s.ray_cast(graph, goal - ray, ray.normalized(), distance=ray.length - 0.3)
+                if hit and obj.name.startswith('seq-'):
+                    hidden += 1
+                    walls.add(obj.name)
+        if hidden > 5:
+            for name in walls:
+                bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
+    return pending
+
+
+def sequence_robot(q, t):
+    """Put one robot where it is at time t; returns its motion in world axes."""
+    m = q['path'].at(t)
+    bot = q['bot']
+    bot['root'].location, bot['root'].rotation_euler = (m['x'], m['y'], 0.0), (0, 0, m['yaw'])
+    if q['hold']:
+        bot['yaw'].rotation_euler.z = q['head'] + q['sweep'] * t - (m['yaw'] - q['path'].yaw)
+    turn = q['plane'].rotation_euler.to_matrix() if q['plane'] else Matrix.Identity(3)
+    return dict(v=tuple(turn @ Vector((*m['v'], 0.0))), a=tuple(turn @ Vector((*m['a'], 0.0))), w=m['w'], wa=m['wa'])
+
+
+def sequence_eye(n, t):
+    """Camera position and rotation matrix at time t."""
+    look, path = seq['looks'][n], seq['eye'][n]
+    here = path.at(t)
+    loc = Vector((here['x'], here['y'], look['z']))
+
+    def bearing(at, when):
+        q = at['path'].at(when)
+        p = at['plane'].matrix_world @ Vector((q['x'], q['y'], 0.2)) if at['plane'] else Vector((q['x'], q['y'], 0.2))
+        c = path.at(when)
+        return math.atan2(p.y - c['y'], p.x - c['x']), math.atan2(p.z - look['z'], math.hypot(p.x - c['x'], p.y - c['y']))
+    middle = seq['length'] / 2 if not seq['jump'] else t
+    if look['mode'] == 'follow':
+        yaw, up = bearing(look['target'], t - look['lag'])
+    elif look['target']:
+        yaw, up = bearing(look['target'], middle)
+        yaw += look['rate'] * (t - middle) if look['mode'] == 'sweep' else 0.0
+    else:
+        yaw, up = math.pi / 2, -0.03
+    sway = [amp * math.sin(2 * math.pi * f * t + ph) for amp, f, ph in look['sway']]
+    yaw, up, roll = yaw + look['off'][0] + sway[0], up + look['off'][1] + look['pitch'] + sway[1], look['roll'] + sway[2]
+    return loc, Matrix.Rotation(yaw - math.pi / 2, 3, 'Z') @ Matrix.Rotation(math.pi / 2 + up, 3, 'X') @ Matrix.Rotation(roll, 3, 'Z')
+
+
+def sequence_view(n, pending, img_w, img_h):
+    """Pose everything for picture n with the movement of its exposure; returns labels, truth, hfov and a note."""
+    t, which = n * FRAME_S, n if seq['jump'] else 0
+    for o in [cam] + [o for q in seq['bots'] for o in (q['bot']['root'], q['bot']['yaw'])]:
+        o.animation_data_clear()
+    cam.data.lens = 36 / (2 * math.tan(math.radians(seq['hfov'] / 2)))
+    hints = None
+    for frame, when in ((0, t - EXPOSURE_S), (2, t + EXPOSURE_S), (1, t)):  # the shutter is open from 0.5 to 1.5
+        loc, rot = sequence_eye(which, when)
+        cam.location, euler = loc, rot.to_euler('XYZ', hints) if hints else rot.to_euler('XYZ')
+        hints = euler
+        cam.rotation_euler = euler
+        cam.keyframe_insert(data_path='location', frame=frame)
+        cam.keyframe_insert(data_path='rotation_euler', frame=frame)
+        for q in seq['bots']:
+            q['bot']['motion'] = sequence_robot(q, when)
+            root = q['bot']['root']
+            root.keyframe_insert(data_path='location', frame=frame)
+            root.keyframe_insert(data_path='rotation_euler', frame=frame)
+            if q['hold']:
+                q['bot']['yaw'].keyframe_insert(data_path='rotation_euler', frame=frame)
+    s.render.use_motion_blur, s.render.motion_blur_shutter = True, 1.0
+    s.frame_set(1)
+    bpy.context.view_layer.update()
+    # Samples by the longest smear in view, so that blur shows as a streak and not as separate ghosts.
+    graph, smear = depsgraph_now(), 0.0
+    here = {id(p): p.matrix_world.translation.copy() for b in bots for p in b['panels']}
+    for b in bots:
+        for p in b['panels']:
+            if camera_point(here[id(p)])[2] > 0.2:
+                mid = Vector(project(here[id(p)], img_w, img_h))
+                arm = here[id(p)] - b['root'].matrix_world.translation
+                v = Vector(b['motion']['v']) + Vector((-arm.y, arm.x, 0)) * b['motion']['w']
+                smear = max(smear, (Vector(project(here[id(p)] + v * EXPOSURE_S, img_w, img_h)) - mid).length if 0 < mid.x < img_w else 0.0)
+    (l0, r0), (l1, r1) = sequence_eye(which, t - 5e-4), sequence_eye(which, t + 5e-4)
+    step = (r0.transposed() @ r1).to_quaternion()
+    rate = Vector(step.axis) * (step.angle if step.angle < math.pi else step.angle - 2 * math.pi) / 1e-3
+    smear += rate.length * EXPOSURE_S * cam.data.lens / 36 * img_w
+    s.cycles.samples = max(a.samples, min(24, round(smear * 2.0)))
+    labels, truth, _ = evaluate_pending(pending, img_w, img_h)
+    note = dict(id=seq['id'], scene=cur_scene_idx, frame=n, time_s=round(t, 6), smear_px=round(smear, 2), samples=s.cycles.samples, drive=[q['drive'] for q in seq['bots']], turning=[q['turning'] for q in seq['bots']],
+                camera=dict(velocity_world=[round(v, 5) for v in (l1 - l0) / 1e-3], spin_cam=[round(v, 5) for v in (rate.x, -rate.y, -rate.z)], follows=seq['looks'][which]['mode']))
+    return labels, truth, seq['hfov'], note
+
+
+vps = SEQUENCE or max(1, a.views_per_scene)
+if SEQUENCE and a.start_index % SEQUENCE:
+    raise SystemExit(f'--start-index {a.start_index} is inside a sequence of {SEQUENCE}')
 cur_scene_idx = -1
 instance_index = (a.start_index // vps) * 4
 scene_state = {}
@@ -2279,6 +2631,7 @@ for index in range(a.start_index, end_index):
             world_links.remove(link)
 
         led_panels.clear()
+        bots.clear()
         robot_leds.clear()
         use_agx = rng.random() < AGX_P and not OVEREXPOSED and not STICKER  # AgX fades bright colours
         s.view_settings.view_transform = 'AgX' if use_agx else 'Standard'
@@ -2295,7 +2648,7 @@ for index in range(a.start_index, end_index):
             scene_type = 3 if scene_roll < 0.55 else (2 if scene_roll < 0.80 else 0)
         else:
             scene_type = 3 if scene_roll < 0.50 else (2 if scene_roll < 0.76 else (0 if scene_roll < 0.91 else 1))
-        if MATCH or REACH:  # open floor or a large room: long views need the space
+        if MATCH or REACH or SEQUENCE:  # open floor or a large room: long views need the space
             scene_type = 3 if scene_roll < 0.65 else 2
         if OBJECTS:
             scene_type = 3 if scene_roll < 0.45 else 2
@@ -2356,7 +2709,7 @@ for index in range(a.start_index, end_index):
             cube('room-floor', (0, 0, -0.04), (22, 22, 0.08), fmat)
             room_back_y = rng.uniform(4.5, 9.5)
             room_half_x = rng.uniform(3.2, 7.5)
-            if MATCH or OBJECTS or REACH:
+            if MATCH or OBJECTS or REACH or SEQUENCE:
                 room_back_y, room_half_x = room_back_y + 1.5, room_half_x * 0.4 + 6.0
             cube('room-back-wall', (0, room_back_y, 2.2), (22, 0.2, 4.5), wmat)
             cube('room-left-wall', (-room_half_x, 0, 2.2), (0.2, 22, 4.5), rng.choice(wall_mats))
@@ -2424,8 +2777,8 @@ for index in range(a.start_index, end_index):
             light.data.size = sz
 
         is_empty = (scene_idx % 5 != 0) if a.off_panels else (scene_idx % (24 if MATCH else 12) == 0 and not REACH)
-        if OBJECTS:
-            is_empty = True  # object_scene places everything, lit robots included
+        if OBJECTS or SEQUENCE:
+            is_empty = True  # object_scene or sequence_scene places everything, lit robots included
 
         if is_empty:
             cam_z = rng.uniform(0.22, 1.6)
@@ -2517,14 +2870,15 @@ for index in range(a.start_index, end_index):
         cam_fwd_init = (target_aim_pt - cam_base_loc).normalized()
         cam_right_init = flat_right
 
-        if not OBJECTS and scene_type in (2, 3) and (is_empty or rng.random() < (0.65 if a.hard else 0.45)):
+        if not (OBJECTS or SEQUENCE) and scene_type in (2, 3) and (is_empty or rng.random() < (0.65 if a.hard else 0.45)):
             add_indoor_clutter(cam_base_loc, flat_fwd, flat_right, rng, min_d=max(2.6, target_d + 0.9), max_d=8.0, count=rng.randint(2, 5))
 
         pending = []
+        o_later = None
         first_panel_pos = None
         primary_actor = None
 
-        if not OBJECTS and (is_empty or rng.random() < (0.45 if a.hard else 0.30)):
+        if not (OBJECTS or SEQUENCE) and (is_empty or rng.random() < (0.45 if a.hard else 0.30)):
             n_dist = rng.randint(2, 4) if is_empty else rng.randint(1, 2)
             for d_i in range(n_dist):
                 dd = rng.uniform(1.4, 4.6) if is_empty else rng.uniform(max(1.5, target_d + 0.6), 5.5)
@@ -2546,7 +2900,9 @@ for index in range(a.start_index, end_index):
                 u_id = rng.randrange(4)
                 u_bmat = unlit_bar_mat
                 r_arch = rng.random()
-                if r_arch < 0.36:
+                if ROBOTS:
+                    pending.extend(make_robot(upos, rng.uniform(-math.pi, math.pi), u_col, u_col * 4 + u_id, rng, lit=False)[1])
+                elif r_arch < 0.36:
                     u_robot, u_l, u_w, u_zp = build_aluminum_robot(upos, rng.uniform(-math.pi, math.pi), 0.0, u_col, rng, lit=False)
                     for m_loc, m_rot in (
                         ((u_l * 0.5 + 0.055, 0, u_zp), (0, -0.18, 0)),
@@ -2581,7 +2937,9 @@ for index in range(a.start_index, end_index):
             ocol = rng.randrange(2)
             oid = rng.randrange(4)
             o_arch = rng.random()
-            if o_arch < 0.35:
+            if ROBOTS:
+                o_later = (opos, ocol, ocol * 4 + oid)  # placed after the lit robots, where there is room
+            elif o_arch < 0.35:
                 orob, ol, ow, oz = build_aluminum_robot(opos, rng.uniform(-math.pi, math.pi), 0.0, ocol, rng, lit=False)
                 for m_loc, m_rot in (
                     ((ol * 0.5 + 0.055, 0, oz), (0, -0.18, 0)),
@@ -2602,6 +2960,8 @@ for index in range(a.start_index, end_index):
         if MATCH and not is_empty:
             first_panel_pos = match_scene(random.Random(f'{a.seed}-{scene_idx}-match'), pending)
             primary_actor = pending[0][0]
+            if ROBOTS and SYMBOLS:
+                add_tower(random.Random(f'{a.seed}-{scene_idx}-tower'), pending, cam_base_loc, flat_fwd, flat_right, 3.5)
         elif not is_empty:
             count = rng.choices((1, 2), (6, 4))[0] if target_d < 1.25 else rng.choices((1, 2, 3), (3, 5, 2))[0]
             if CONFUSABLE:
@@ -2618,6 +2978,8 @@ for index in range(a.start_index, end_index):
                     cls = (3 - main % 4) + 4 * ((main // 4) ^ (rng_x.random() < 0.6))
                 color, identity = divmod(cls, 4)
                 d_j = target_d if j == 0 else rng.uniform(max(1.0, target_d * 0.85), min(7.0, target_d * 1.7 + 1.0))
+                if ROBOTS:
+                    d_j += 0.27  # to the robot's centre; its panels stand in front of that
                 if j == 0:
                     u_off = rng.uniform(-0.14, 0.14) if d_j < 1.0 else rng.uniform(-0.24, 0.24)
                     kind_j = primary_kind
@@ -2630,7 +2992,26 @@ for index in range(a.start_index, end_index):
                 matrix = pick_face_set(rng)
                 use_large = False
 
-                if kind_j == 'workbench':
+                if ROBOTS:
+                    rb = random.Random(f'{a.seed}-{scene_idx}-robot-{j}')
+                    for _ in range(40):
+                        world_pos = cam_base_loc + flat_fwd * d_j + flat_right * (u_off * d_j)
+                        world_pos.z = 0.0
+                        if not near_robot(world_pos, 0.80):
+                            break
+                        d_j, u_off = rb.uniform(1.1, 7.0), rb.uniform(-0.45, 0.45)
+                    else:
+                        continue
+                    yaw = rb.uniform(-math.pi, math.pi)
+                    if j == 0 and kind_j in ('rig', 'workbench'):  # these scenes had one panel turned to the camera
+                        to_cam = cam_base_loc - world_pos
+                        yaw = math.atan2(to_cam.y, to_cam.x) + rb.uniform(-YAW_J, YAW_J) + rb.randrange(4) * math.pi / 2
+                    robot, entries = make_robot(world_pos, yaw, color, cls, rb, lit_j, spin=rb.uniform(-0.12, 0.12))
+                    pending.extend(entries)
+                    primary_actor = primary_actor or robot
+                    if first_panel_pos is None:
+                        first_panel_pos = min((q[6].matrix_world.translation for q in entries), key=lambda q: (q - cam_base_loc).length).copy()
+                elif kind_j == 'workbench':
                     bench_h = aim_z
                     world_pos = cam_base_loc + flat_fwd * d_j + flat_right * (u_off * d_j)
                     world_pos.z = bench_h
@@ -2738,6 +3119,11 @@ for index in range(a.start_index, end_index):
                     if first_panel_pos is None:
                         first_panel_pos = world_pos + Vector((0, 0, 0.22))
 
+            if ROBOTS and o_later:
+                if not near_robot(Vector(o_later[0]), 0.80) and (Vector(o_later[0]) - cam_base_loc).to_2d().length > 0.7:
+                    pending.extend(make_robot(o_later[0], rng.uniform(-math.pi, math.pi), *o_later[1:], rng, lit=False)[1])
+            if ROBOTS and SYMBOLS:
+                add_tower(random.Random(f'{a.seed}-{scene_idx}-tower'), pending, cam_base_loc, flat_fwd, flat_right, target_d)
             if first_panel_pos is not None and target_d >= 1.3 and rng.random() < (OCCLUDER_P if OCCLUDER_P is not None else (0.32 if a.hard else 0.18)):
                 to_p = first_panel_pos - cam_base_loc
                 t_occ = rng.uniform(0.55, 0.82)
@@ -2754,6 +3140,9 @@ for index in range(a.start_index, end_index):
         if OBJECTS:
             objs['background'] = bg_strength
             pending = object_scene(random.Random(f'{a.seed}-{scene_idx}-objects'), scene_idx, (room_half_x, room_back_y) if scene_type == 2 else None)
+
+        if SEQUENCE:
+            pending = sequence_scene(random.Random(f'{a.seed}-{scene_idx}-sequence'), (room_half_x, room_back_y) if scene_type == 2 else None)
 
         scene_state = {
             'pending': pending, 'is_empty': is_empty, 'scene_type': scene_type,
@@ -2819,6 +3208,8 @@ for index in range(a.start_index, end_index):
             hit_c, _, _, _, obj_c, _ = s.ray_cast(dg_orb, loc_cand, ray_c.normalized(), distance=max(0.25, ray_c.length - 0.35))
             if hit_c and obj_c is not None and not obj_c.get('dynamic') and obj_c.name.startswith(('arena-', 'room-')):
                 continue
+            if ROBOTS and near_robot(loc_cand):
+                continue
             cur_cam_loc = loc_cand
             cur_fwd = fwd_cand
             cur_right = Vector((cur_fwd.y, -cur_fwd.x, 0.0)).normalized()
@@ -2829,6 +3220,10 @@ for index in range(a.start_index, end_index):
     bpy.context.view_layer.update()
     if close_from_above(cur_cam_loc):
         cur_cam_loc.z = 0.45
+    for _ in range(40):
+        if not (ROBOTS and near_robot(cur_cam_loc)) or SEQUENCE:
+            break
+        cur_cam_loc -= cur_fwd * 0.08
 
     s.render.image_settings.quality = rng_v.randint(55, 92)
     target_aim_pt = Vector((cur_cam_loc.x + cur_fwd.x * cur_d, cur_cam_loc.y + cur_fwd.y * cur_d, cur_aim_z)) if (view_idx == 0 or first_panel_pos is None) else first_panel_pos.copy()
@@ -2912,6 +3307,12 @@ for index in range(a.start_index, end_index):
         labels, truth, hfov_deg, object_note = object_view(random.Random(f'{a.seed}-{index}-object-view'), pending, img_w, img_h,
                                                            (st['room_half_x'], st['room_back_y']) if st['scene_type'] == 2 else None)
 
+    sequence_note = None
+    if SEQUENCE:
+        labels, truth, hfov_deg, sequence_note = sequence_view(view_idx, pending, img_w, img_h)
+        s.view_settings.exposure = st['base_exposure']
+        s.render.image_settings.quality = 90
+
     skipped, lit_in_view = add_left_out(pending, labels, truth, img_w, img_h) if TRACKED else ([], None)
     if cli.corners == 'bars':
         labels, truth = bar_corners(labels, truth, img_w, img_h)
@@ -2932,10 +3333,20 @@ for index in range(a.start_index, end_index):
         sidecar['objects'] = object_note
     if reach_note:
         sidecar['reach'] = reach_note
+    if sequence_note:
+        sidecar['sequence'] = sequence_note
     (a.output / 'truth' / f'{stem}.json').write_text(json.dumps(sidecar, indent=2) + '\n')
+    scene = scene_record(pending, truth, img_w, img_h, hfov_deg) if ROBOTS else None
+    if sequence_note:
+        scene.update(sequence=sequence_note['id'], frame=view_idx, time_s=round(view_idx * FRAME_S, 6))
+        scene['camera'].update(sequence_note['camera'])
     s.render.filepath = str(a.output / 'images' / f'{stem}.jpg')
     if not cli.truth_only:
         bpy.ops.render.render(write_still=True)
+    if scene:
+        if maps:
+            record.save_maps(maps, a.output, stem, scene['robots'], DEPTH and random.Random(f'{a.seed}-{cur_scene_idx}-depth').random() < DEPTH)
+        (a.output / 'record' / f'{stem}.json').write_text(json.dumps(scene, separators=(',', ':')) + '\n')
     for actor in temp_hidden:
         set_subtree_hide(actor, False)
     if match_note:

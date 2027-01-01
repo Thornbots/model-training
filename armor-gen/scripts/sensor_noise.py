@@ -25,7 +25,7 @@ def motion_kernel(k: int, angle_deg: float) -> np.ndarray:
 
 def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] = (0.90, 1.12), green_max: float = 0.0,
             gain_range: tuple[float, float] = (0.86, 1.14)) -> None:
-    rng = np.random.default_rng(seed * 100000 + int(path.stem))
+    rng = noise_rng = np.random.default_rng(seed * 100000 + int(path.stem))
     image = cv2.imread(str(path))
     if image is None:
         raise FileNotFoundError(path)
@@ -34,7 +34,11 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
     extra = {}  # set by the match-hard profile: noise gain, contrast and haze
     sidecar = path.parent.parent / 'truth' / f'{path.stem}.json'
     if sidecar.exists():
-        extra = json.loads(sidecar.read_text()).get('match_hard', {}).get('sensor') or {}
+        truth = json.loads(sidecar.read_text())
+        extra = truth.get('match_hard', {}).get('sensor') or {}
+        if 'sequence' in truth:  # one look for all its frames; only the noise is new in each
+            rng = np.random.default_rng([seed, truth['sequence']['scene']])
+            noise_rng = np.random.default_rng(seed * 100000 + int(path.stem))
     cy, cx = h / 2.0, w / 2.0
     yg, xg = np.ogrid[:h, :w]
     vignette = np.clip((((xg - cx) / cx) ** 2 + ((yg - cy) / cy) ** 2) / 2.0, 0.0, 1.0).astype(np.float32)
@@ -67,8 +71,8 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
         read_sig = float(rng.uniform(1.4, 4.2)) * extra.get('noise', 1.0)
         shot = float(rng.uniform(0.03, 0.09))
         sigma = np.sqrt(read_sig ** 2 + shot * np.clip(image, 0.0, 255.0))
-        image = image + rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma
-        chroma = rng.normal(0.0, float(rng.uniform(1.2, 3.2)), (max(1, h // 2), max(1, w // 2), 3)).astype(np.float32)
+        image = image + noise_rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma
+        chroma = noise_rng.normal(0.0, float(rng.uniform(1.2, 3.2)), (max(1, h // 2), max(1, w // 2), 3)).astype(np.float32)
         image = image + cv2.resize(chroma, (w, h), interpolation=cv2.INTER_LINEAR)
 
     q = int(rng.integers(52, 93))

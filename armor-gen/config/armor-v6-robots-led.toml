@@ -1,0 +1,135 @@
+# LED panels on whole robots, with the full record of blender/record.py beside the labels.
+base = "armor-v5-led.toml"
+
+# Every robot panel sits on a robot from blender/robots.py. "known" designs train; "new" ones are only for checking.
+# Seeds 6000-6999. One split never mixes training and checking.
+[profiles.seq]                   # 16 pictures at 60/s
+bright = true
+robots = ["known"]
+sequence = 16
+depth = 0.3
+[profiles.seq_dim]               # the same in std light
+robots = ["known"]
+sequence = 16
+depth = 0.3
+[profiles.seq_long]              # 2 s
+bright = true
+robots = ["known"]
+sequence = 120
+depth = 0.3
+[profiles.seq_check_known]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 120
+depth = 1.0
+[profiles.seq_check_new]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["new"]
+sequence = 120
+depth = 1.0
+[profiles.check_known_std]
+like = "val"
+robots = ["known"]
+[profiles.check_known_hard]
+like = "gate"
+robots = ["known"]
+[profiles.check_known_match]
+like = "match_hard_heldout"
+robots = ["known"]
+[profiles.check_known_reach]
+like = "reach_heldout"
+robots = ["known"]
+[profiles.check_new_std]
+like = "val"
+robots = ["new"]
+[profiles.check_new_hard]
+like = "gate"
+robots = ["new"]
+[profiles.check_new_match]
+like = "match_hard_heldout"
+robots = ["new"]
+[profiles.check_new_reach]
+like = "reach_heldout"
+robots = ["new"]
+
+[[splits]]
+name = "rled_seq"
+profile = "seq"
+count = 16000
+seed = 6051
+
+[[splits]]
+name = "rled_seq_dim"
+profile = "seq_dim"
+count = 8000
+seed = 6052
+
+[[splits]]
+name = "rled_seq_long"
+profile = "seq_long"
+count = 2400
+seed = 6053
+
+[[splits]]
+name = "rled_check_seq_known"
+profile = "seq_check_known"
+count = 1800
+seed = 6151
+
+[[splits]]
+name = "rled_check_seq_new"
+profile = "seq_check_new"
+count = 1800
+seed = 6152
+
+[[splits]]
+name = "rled_check_known_std"
+profile = "check_known_std"
+count = 200
+seed = 6161
+
+[[splits]]
+name = "rled_check_known_hard"
+profile = "check_known_hard"
+count = 300
+seed = 6162
+
+[[splits]]
+name = "rled_check_known_match"
+profile = "check_known_match"
+count = 300
+seed = 6163
+
+[[splits]]
+name = "rled_check_known_reach"
+profile = "check_known_reach"
+count = 200
+seed = 6164
+
+[[splits]]
+name = "rled_check_new_std"
+profile = "check_new_std"
+count = 200
+seed = 6171
+
+[[splits]]
+name = "rled_check_new_hard"
+profile = "check_new_hard"
+count = 300
+seed = 6172
+
+[[splits]]
+name = "rled_check_new_match"
+profile = "check_new_match"
+count = 300
+seed = 6173
+
+[[splits]]
+name = "rled_check_new_reach"
+profile = "check_new_reach"
+count = 200
+seed = 6174

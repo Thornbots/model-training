@@ -268,6 +268,19 @@ pub struct Profile {
     /// Smallest labelled box side in pixels instead of 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_min_px: Option<f64>,
+    /// Designs from `blender/robots.py`. Puts every robot panel on one of these robots, keeps base and outpost symbols on
+    /// their towers, and writes `record/` and `mask/` beside the labels (see `blender/record.py`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub robots: Vec<String>,
+    /// With `robots`: pictures per scene that follow one another in time, with robots and camera driving and turning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u32>,
+    /// Seconds between the pictures of a sequence instead of 1/60. Over 0.1 the camera jumps between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_s: Option<f64>,
+    /// With `robots`: share of scenes that also get `depth/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -344,9 +357,35 @@ fn merge(into: &mut toml::Table, from: toml::Table) {
     }
 }
 
+/// `like = "other"` in a profile starts from that profile; its own keys replace the other's.
+fn copy_profiles(top: &mut toml::Table) -> Result<()> {
+    let Some(profiles) = top.get_mut("profiles").and_then(toml::Value::as_table_mut) else {
+        return Ok(());
+    };
+    let plain = profiles.clone();
+    for (name, value) in profiles.iter_mut() {
+        let own = value.as_table_mut().with_context(|| format!("profile {name} is not a table"))?;
+        let Some(like) = own.remove("like") else { continue };
+        let like = like.as_str().context("like must be a profile name")?;
+        let mut all = plain
+            .get(like)
+            .and_then(toml::Value::as_table)
+            .with_context(|| format!("profile {name}: no profile {like}"))?
+            .clone();
+        if all.contains_key("like") {
+            bail!("profile {name}: {like} has a like of its own");
+        }
+        merge(&mut all, std::mem::take(own));
+        *own = all;
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let mut cfg: Config = toml::Value::Table(read_table(path)?)
+        let mut top = read_table(path)?;
+        copy_profiles(&mut top)?;
+        let mut cfg: Config = toml::Value::Table(top)
             .try_into()
             .with_context(|| format!("parsing {}", path.display()))?;
         cfg.base_dir = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
@@ -472,6 +511,18 @@ impl Config {
                 if (last - 1.0).abs() > 1e-9 {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
                 }
+            }
+            let apart = p.objects || p.match_hard || p.reach.is_some();
+            if p.robots.is_empty() && (p.sequence.is_some() || p.frame_s.is_some() || p.depth.is_some())
+                || p.sequence == Some(0)
+                || p.sequence.is_some() && apart
+                || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
+                || p.depth.is_some_and(|v| !(0.0..=1.0).contains(&v))
+            {
+                bail!(
+                    "profile {}: sequence and depth need robots, and a sequence has no objects, match_hard or reach",
+                    s.profile
+                );
             }
             let has_symbols = self.classes.iter().any(|c| c.robot == "base") && self.classes.iter().any(|c| c.robot == "outpost");
             if p.symbols.is_some_and(|v| !(0.0..=1.0).contains(&v) || !has_symbols) {
