@@ -19,6 +19,7 @@ from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fields
 import motion
 import record
 import robots
@@ -695,6 +696,7 @@ arena_mats = {
     'tape_green': material('green tape', (0.06, 0.58, 0.10), roughness=0.45),
 }
 arena_arcc = []
+FIELDS = PROFILE.get('fields') or {}  # share of scenes on each
 for name, mat in arena_mats.items():
     data = load_stl(a.sim / 'world/arcc_s2_3v3/meshes' / f'visual_{name}.stl')
     obj = bpy.data.objects.new(f'arena-{name}', data)
@@ -708,6 +710,39 @@ spooky_data.materials.append(spooky_mat)
 spooky_obj = bpy.data.objects.new('arena-spooky', spooky_data)
 spooky_obj.location = (-4.29366732, -2.60159492, 0.0)
 bpy.context.collection.objects.link(spooky_obj)
+
+field_objs, field_plans, SITE, PLACE = {}, {}, None, None
+if 'arcc_2026' in FIELDS:  # one mesh: its faces near z = 0 are the floor
+    data = load_stl(Path(__file__).resolve().parents[1] / 'assets/fields/arcc_2026.stl')
+    data.transform(Matrix.Translation((0, 0, -0.0133884)))  # as in its world file
+    for mat in (arena_mats['floor'], arena_mats['platform']):
+        data.materials.append(mat)
+    for poly in data.polygons:
+        poly.material_index = 0 if poly.normal.z > 0.5 and poly.center.z < fields.STEP else 1
+    obj = bpy.data.objects.new('arena-arcc_2026', data)
+    bpy.context.collection.objects.link(obj)
+    for slot in obj.material_slots:
+        slot.link = 'OBJECT'
+    field_objs['arcc_2026'] = [obj]
+if 'arcc_s2' in FIELDS:
+    field_objs['arcc_s2'] = arena_arcc
+for name, objects in field_objs.items():
+    triangles = []
+    for data in [o.data for o in objects if 'tape' not in o.name]:
+        data.calc_loop_triangles()
+        triangles += [[data.vertices[i].co[:] for i in t.vertices] for t in data.loop_triangles]
+    field_plans[name] = fields.Field(triangles)
+
+
+def field_here(scene):
+    """The field this scene stands on, or None. Own random stream."""
+    x = random.Random(f'{a.seed}-{scene}-field').random()
+    for name, share in sorted(FIELDS.items()):
+        x -= share
+        if x < 0:
+            return name
+    return None
+
 
 hdri_paths = sorted(a.hdri.glob('*.hdr'))
 if not hdri_paths:
@@ -979,6 +1014,9 @@ def scene_record(pending, truth, img_w, img_h, hfov):
     for root, cls, color, _, _, _, panel in pending:
         if root not in [b['root'] for b in bots]:
             towers.setdefault(root.name, []).append(dict(class_id=cls, T_world_panel=record.rows(record.rigid(panel.matrix_world)), labelled=labelled(panel, truth)))
+    out['place'] = PLACE or ('room' if scene_state['scene_type'] == 2 else 'hall')
+    if PLACE:
+        out['T_world_field'] = record.rows(record.rigid(field_objs[PLACE][0].matrix_world))
     out['structures'] = [dict(name=k_, panels=v) for k_, v in towers.items()]
     return out
 
@@ -2466,6 +2504,20 @@ SEQ_BANDS = ((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0))
 CLIP_BANDS = ((0.68, 0.95), (0.95, 2.4), (2.4, 5.0), (5.0, 8.0))  # clips; to the centre, so panels are about 0.25 nearer
 
 
+FIELD_BANDS = ((0.95, 2.4), (2.4, 5.0), (5.0, 8.0), (7.0, 10.5))  # a field has room for long views
+
+
+def lay_field(rng, eye, reach):
+    """Put this scene's field around the camera, in colours of its own."""
+    global SITE
+    SITE = fields.Site(PLACE, field_plans[PLACE], rng, eye, reach)
+    for obj in field_objs[PLACE]:
+        obj.location, obj.rotation_euler = (*SITE.origin(), 0.0), (0, 0, SITE.turn)
+    if PLACE == 'arcc_2026':
+        for slot, mats in zip(field_objs[PLACE][0].material_slots, (floor_mats, wall_mats)):
+            slot.material = rng.choice(mats)
+
+
 def seq_distance(rng):
     """Camera to robot centre: a quarter each in 0.5-2, 2-4, 4-6 and 6-8 m."""
     return rng.uniform(*rng.choice(SEQ_BANDS))
@@ -2533,6 +2585,11 @@ def sequence_scene(rng, room):
     near = seq_distance(rng)
     if lap is not None:
         near = rng.uniform(*CLIP_BANDS[(lap + lap // 8) % 4])
+    if PLACE:
+        near = near if lap is None else rng.uniform(*FIELD_BANDS[(lap + lap // 8) % 4])
+        lay_field(rng, eye, max(3.5, near + rng.uniform(0.0, 1.5)))
+        inside = lambda x, y, gap: SITE.room(x, y) > gap + 0.04
+    shows = lambda track, at: [SITE.sees((*at, 0.45), (*track[len(track) * k // 5], 0.3)) for k in range(5)].count(True)
     twins = len(lits) > 1 and lits[1] and not jump and rng.random() < 0.32  # two alike robots cross in view
     clearance = 0.70 if lap is None else 0.66  # from the camera to a robot's centre
     beyond = near + 0.55 if lap is not None and near < 1.6 else 0.0  # leave a close robot its place: walls stand behind it
@@ -2568,7 +2625,7 @@ def sequence_scene(rng, room):
                 break
 
     # Things that are no robots: boxes, cloths and cases in team colours, and posts with one glowing strip.
-    if rng.random() < 0.45:
+    if rng.random() < 0.45 and not PLACE:
         places = [Vector((x, y, 0)) for x, y, _ in fixed] + [Vector((*eye, 0))]
         known = len(places)
         add_decoys(rng, Vector((eye[0] + rng.uniform(-1, 1), eye[1] + rng.uniform(2.5, 5.0), 0)), places)
@@ -2591,16 +2648,19 @@ def sequence_scene(rng, room):
         ramp = plane if plane and i == 0 else None
         kind = 'still' if not on and rng.random() < 0.5 else motion.drive_kind(rng)
         parked = not on and kind == 'still'
+        free = PLACE and not jump and not ramp and not parked and rng.random() < 0.75  # the open floor is for long fast drives
         for attempt in range(160):
             slow = max(0.0, 1.0 - attempt / 155)  # give up speed rather than the robot
-            drive = motion.drive_rates(rng, length, (4.0 if not ramp else 1.5) * slow, kind)[1]
+            drive = motion.drive_rates(rng, length, (4.0 if not ramp else 1.5) * slow, kind)[1] if not free else None
+            if free:
+                kind, drive = motion.open_rates(rng, length, 4.0 * min(1.0, 1.5 - attempt / 145))
             turning, spin = motion.spin_rates(rng, length, always=lap is not None and i == 0 and near < 3.0)
             if parked:
                 turning, spin = 'still', motion.Blend([0.0], [(0.0,)])
             if ramp:
                 x, y = rng.uniform(-0.8, 0.8), rng.uniform(-0.6, 0.6)
             else:
-                d = near if i == 0 else seq_distance(rng)
+                d = near * (1.0 if not PLACE or attempt < 60 else rng.uniform(0.5, 1.0)) if i == 0 else seq_distance(rng)
                 bearing = math.pi / 2 + rng.uniform(-0.45, 0.45) * (1 if i == 0 or rng.random() < 0.75 else 2)
                 if twins and i == 1 and seq['bots']:  # at the middle moment behind or before the first one
                     first = middle_of(seq['bots'][0]['path'])
@@ -2611,10 +2671,19 @@ def sequence_scene(rng, room):
                 x, y = eye[0] + d * math.cos(bearing), eye[1] + d * math.sin(bearing)
                 if jump:  # the camera comes to them
                     x, y = rng.uniform(-3.2, 3.2), rng.uniform(-2.5, 4.0)
+            if free and length > 1.5:  # a straight line that long seldom fits between the walls: steer
+                def room(t, px, py):
+                    k = min(len(times) - 1, round(t * 30))
+                    return inside(px, py, 0.47) and apart((px, py), eye) > clearance + 0.02 and all(apart((px, py), f) > f[2] + 0.50 for f in fixed) and all(apart((px, py), m[k]) > 0.92 for m in movers)
+                drive = motion.route(rng, length, (x, y), room, 4.0 * rng.uniform(0.4, 1.0)) if room(0.0, x, y) else None
+                if not drive:
+                    continue
+                kind = 'route'
             path = motion.Path(x, y, rng.uniform(-math.pi, math.pi), drive, spin)
             # Anywhere along its path may be the moment the sequence starts from: shift so that the middle is at x, y.
             middle = path.at(length / 2)
-            path.start = (2 * x - middle['x'], 2 * y - middle['y'])
+            if kind != 'route':
+                path.start = (2 * x - middle['x'], 2 * y - middle['y'])
             track = [(q['x'], q['y']) for q in map(path.at, times)]
             if ramp:
                 if all(abs(px) < 1.0 and abs(py) < 0.8 for px, py in track):
@@ -2624,6 +2693,8 @@ def sequence_scene(rng, room):
                 across = [math.sin(math.atan2(y1 - eye[1], x1 - eye[0]) - math.atan2(y0 - eye[1], x0 - eye[0])) for (x0, y0), (x1, y1) in ((seq['bots'][0]['track'][k], track[k]) for k in (0, -1))]
                 if across[0] * across[1] > 0 or abs(across[0] - across[1]) < 0.06:
                     continue
+            if PLACE and not jump and not ramp and shows(track, eye) < (4 if i == 0 else 2):
+                continue
             if all(inside(*q, 0.45) and (jump or apart(q, eye) > clearance) and all(apart(q, f) > f[2] + 0.48 for f in fixed) for q in track) and all(apart(q, w) > 0.85 for m in movers for q, w in zip(track, m)):
                 movers.append(track)
                 break
@@ -2666,7 +2737,7 @@ def sequence_scene(rng, room):
             d, bearing = seq_distance(rng), rng.uniform(-math.pi, math.pi)
             at = target['track'][k] if target else (rng.uniform(-2, 2), rng.uniform(-2, 2))
             x, y = at[0] + d * math.cos(bearing), at[1] + d * math.sin(bearing)
-            if not inside(x, y, 0.3) or not clear((x, y), k):
+            if not inside(x, y, 0.3) or not clear((x, y), k) or PLACE and not SITE.sees((x, y, 0.45), (*at, 0.3)):
                 continue
             kind, drive = motion.drive_rates(rng, length, 3.0)
             path = motion.Path(x, y, 0.0, drive, motion.Blend([0.0], [(0.0,)]))
@@ -2862,12 +2933,17 @@ for index in range(a.start_index, end_index):
             scene_type = 3 if scene_roll < 0.65 else 2
         if OBJECTS:
             scene_type = 3 if scene_roll < 0.45 else 2
+        SITE, PLACE = None, field_here(scene_idx) if FIELDS else None
+        scene_type = 3 if PLACE else scene_type  # the field stands in a hall
 
         for obj in arena_arcc:
             obj.hide_render = (scene_type != 0)
             obj.hide_viewport = (scene_type != 0)
         spooky_obj.hide_render = (scene_type != 1)
         spooky_obj.hide_viewport = (scene_type != 1)
+        for name, objects in field_objs.items():
+            for obj in objects:
+                obj.hide_render = obj.hide_viewport = name != PLACE
 
         # Match RealSense D435/D455 640x480 + brighter indoor lab/arena illumination balance
         light_roll = rng.random()
@@ -2900,7 +2976,7 @@ for index in range(a.start_index, end_index):
             env.image = pick_hdri(rng)
             env_map.inputs['Rotation'].default_value = (0.0, 0.0, rng.uniform(0.0, 2 * math.pi))
             world_links.new(env.outputs['Color'], background.inputs['Color'])
-            cube('env-floor', (0, 0, -0.04), (26, 26, 0.08), rng.choice(floor_mats))
+            cube('env-floor', (0, 0, -0.08 if PLACE else -0.04), (26, 26, 0.08), rng.choice(floor_mats))
         else:
             sky_col = rng.choice([
                 (0.65, 0.65, 0.63), (0.55, 0.58, 0.64), (0.62, 0.55, 0.45),

@@ -7,3 +7,4 @@ __pycache__/
 *.onnx
 /armor-gen/target/
 /armor-gen/farm/target/
+/armor-gen/assets/

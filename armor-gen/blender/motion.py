@@ -78,6 +78,53 @@ def drive_rates(rng, length, top=4.0, kind=None):
     return kind, knots(rng, length, draw, A_MAX, kind == 'steady')
 
 
+def open_rates(rng, length, top=4.0):
+    """Long fast drives for open floor: a straight line, half of them speeding up or braking, or a steady curve."""
+    kind, heading, speed = rng.choice(('line', 'curve')), rng.uniform(-math.pi, math.pi), top * rng.uniform(0.4, 1.0)
+    at = lambda v, h: (v * math.cos(h), v * math.sin(h))
+    if kind == 'curve':
+        turn = rng.choice((-1, 1)) * min(rng.uniform(0.4, 2.2), A_MAX / 1.6 / speed)
+        n = int(length / 0.1) + 3
+        return kind, Blend([0.1 * (i - 1) for i in range(n)], [at(speed, heading + turn * 0.1 * i) for i in range(n)])
+    other = speed if rng.random() < 0.5 else top * rng.uniform(0.2, 1.0)
+    start = rng.uniform(0.0, max(0.05, length * 0.5))
+    return kind, Blend([start, start + max(0.1, 1.5 * abs(other - speed) / rng.uniform(2.0, A_MAX))], [at(speed, heading), at(other, heading)])
+
+
+def route(rng, length, place, free, top=4.0, goal=None):
+    """Drive from `place` for `length` seconds, steering where free(t, x, y) holds and keeping up speed; None when stuck.
+
+    `goal(t)` may give a point to head for."""
+    (x, y), t, h = place, 0.0, rng.uniform(-math.pi, math.pi)
+    v = rng.uniform(0.2, 0.7) * top
+    v = v * math.cos(h), v * math.sin(h)
+    times, rates = [0.0], [v]
+    while t < length + 0.02:
+        best, dt = None, rng.uniform(0.35, 0.75)
+        here, way = math.atan2(v[1], v[0]), goal and goal(t)
+        for k in range(30):
+            speed = 0.0 if k == 29 else top * rng.uniform(0.25, 1.0)
+            turn = (math.atan2(way[1] - y, way[0] - x) if way and rng.random() < 0.6 else here) + rng.gauss(0, 0.25 if k < 10 else 0.9)
+            new = speed * math.cos(turn), speed * math.sin(turn)
+            if 1.5 * math.dist(new, v) / dt > A_MAX:
+                continue
+            points = [(t + dt * u, x + dt * (v[0] * u + (new[0] - v[0]) * (u ** 3 - u ** 4 / 2)), y + dt * (v[1] * u + (new[1] - v[1]) * (u ** 3 - u ** 4 / 2))) for u in (0.25, 0.5, 0.75, 1.0)]
+            end = points[-1]
+            brake = 0.75 * speed / A_MAX + 0.1  # it can still stop or turn from there
+            points += [(end[0] + brake * u, end[1] + new[0] * brake * u, end[2] + new[1] * brake * u) for u in (0.5, 1.0)]
+            if not all(free(*q) for q in points):
+                continue
+            score = speed + 0.3 * top * rng.random() - (0.6 * math.dist(way, end[1:]) if way else 0.0)
+            if best is None or score > best[0]:
+                best = score, new, end
+        if best is None:
+            return None
+        v, (t, x, y) = best[1], best[2]
+        times.append(t)
+        rates.append(v)
+    return Blend(times, rates)
+
+
 def spin_rates(rng, length, top=2 * 2 * math.pi, always=False):
     """`always`: never still, and mostly fast."""
     kind = rng.choices(('still', 'steady', 'change'), (0 if always else 25, 45, 30))[0]

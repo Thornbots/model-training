@@ -285,6 +285,9 @@ pub struct Profile {
     pub fours: Option<f64>,
     /// With `sequence`: share of scenes where one robot stands as near another as their bodies allow.
     pub close: Option<f64>,
+    /// With `sequence`: share of scenes on each real field: `arcc_2026`, `arcc_s2`. The others are halls and rooms.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -523,7 +526,9 @@ impl Config {
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
                 || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
-                || p.close.is_some() && p.sequence.is_none()
+                || (p.close.is_some() || !p.fields.is_empty()) && p.sequence.is_none()
+                || p.fields.values().sum::<f64>() > 1.0
+                || p.fields.iter().any(|(k, v)| !["arcc_2026", "arcc_s2"].contains(&k.as_str()) || !(*v >= 0.0))
             {
                 bail!(
                     "profile {}: sequence and depth need robots, and a sequence has no objects, match_hard or reach",

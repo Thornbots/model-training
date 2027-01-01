@@ -125,6 +125,10 @@ never trained on.
 - `fours` (profile): share of sticker robots of class 2/4 that show a 4, from face set `sticker_4`; the record's `number`
   says which. Dot matrix has no 2.
 - `close` (profile): share of clips where one robot's path is moved as near another's as their boxes allow.
+- `fields = { arcc_2026 = 0.4 }` (profile): share of scenes on a real field, standing in a hall. `blender/fields.py` finds the free
+  floor and sight lines from the mesh; robots drive up to 4 m/s there and steer around walls in clips over 1.5 s. The record's `place`
+  names the field, `hall` or `room`, and `T_world_field` its pose. `arcc_s2` comes with the sim assets. `arcc_2026` is not in this
+  repository: save `world/real_field_assmbly/meshes/Field.stl` of sim commit `c8827f0^` as `assets/fields/arcc_2026.stl`.
 - `scripts/check_record.py DIR...` projects each record back onto its picture and labels and checks sizes, tilt, ids and
   motion. `--sheet OUT.jpg --pick 50` draws them for a look by eye.
 - `scripts/check_faces.py LIBRARY.npz DIR...` reads the number and colour each clear panel shows in the finished picture and
