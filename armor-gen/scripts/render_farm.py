@@ -2,7 +2,7 @@
 """Spread armor-gen chunks over machines by SSH and merge the checked results here.
 
 hosts.json maps a machine name to {ssh (null = this machine), work, blender, python,
-sim, hdri, device, workers, threads, nice, enabled} and optionally status_dir. It is re-read while running, so
+sim, hdri, device, workers, threads, nice, enabled} and optionally status_dir and timeout. It is re-read while running, so
 machines can join, stop or change worker count. Splits are interleaved: the first
 chunks cover every training split in proportion plus some val, then some gate; the
 open-ended x_* splits follow, and gate and test scenes are never pushed.
@@ -255,6 +255,8 @@ class Farm:
                         '--end', str(c[2])]
                 for key in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice'):
                     args += [f'--{key}', str(h[key])]
+                if 'timeout' in h:
+                    args += ['--timeout', str(h['timeout'])]
                 if shutil.disk_usage(self.root).free < 11e9:
                     self.log('STOP: under 11 GB free here')
                     self.resume[name] = float('inf')
