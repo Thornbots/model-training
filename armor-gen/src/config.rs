@@ -252,7 +252,7 @@ pub struct Profile {
     /// With `signs`: lettered wall tiles. Not armour, so never labelled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tiles: bool,
-    /// With `signs`: plain stickers, logos, indicator lights and lit strips on dark things. Never labelled.
+    /// With `signs`: plain stickers, logos, indicator lights on dark things. Never labelled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marks: bool,
     /// With `signs`: bases and outposts, whose plates are labelled as classes of their own.

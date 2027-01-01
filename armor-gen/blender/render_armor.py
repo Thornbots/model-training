@@ -1985,8 +1985,9 @@ def letter_tile(rng, root):
 
 
 def marks(rng, root):
-    """Plain marks a model can take for a base, an outpost or a thin panel, never labelled: round and square stickers, rings,
-    simple logos, indicator lights and thin lit strips on a dark box, board or post. Front towards -y; returns the width."""
+    """Plain marks a model can take for a base or an outpost, never labelled: round and square stickers, rings, simple
+    logos and indicator lights on a dark box, board or post. No lit strips: a real panel seen edge-on looks just like one.
+    Front towards -y; returns the width."""
     form = rng.choice(('box', 'board', 'board', 'post'))
     w = {'box': rng.uniform(0.25, 0.7), 'board': rng.uniform(0.5, 1.8), 'post': rng.uniform(0.08, 0.16)}[form]
     h = rng.uniform(0.3, 0.9) if form == 'box' else rng.uniform(0.6, 1.6)
@@ -2004,7 +2005,7 @@ def marks(rng, root):
                 material('obj-mark-ink', rng.choice(((0.85, 0.85, 0.82), (0.01, 0.01, 0.01), tuple(c * 0.25 for c in tone))), roughness=0.5)]
         size = min(math.exp(rng.uniform(math.log(0.035), math.log(0.24))), w * 0.9)
         x, z = rng.uniform(-0.5, 0.5) * max(0.0, w - size), rng.uniform(0.2, 0.95) * h
-        kind = rng.choice(('disc', 'disc', 'ring', 'square', 'logo', 'logo', 'lights', 'strip', 'strip'))
+        kind = rng.choice(('disc', 'disc', 'ring', 'square', 'logo', 'logo', 'lights'))
         y, flat = front - 0.003, (math.pi / 2, 0, 0)
         if kind in ('disc', 'ring', 'logo'):
             o = cylinder('obj-mark-disc', (x, y, z), size / 2, 0.003, mats[0], root, rotation=flat)
@@ -2025,10 +2026,6 @@ def marks(rng, root):
             lamp = material('obj-mark-lamp', tone, emission=math.exp(rng.uniform(math.log(3), math.log(40))), roughness=0.4)
             for i in range(n):
                 o = cylinder('obj-mark-lamp', (x + (i - (n - 1) / 2) * r * 3.2, y, z), r, 0.006, lamp, root, rotation=flat)
-        else:
-            long, thin = rng.uniform(0.04, 0.16), rng.uniform(0.003, 0.014)
-            lamp = material('obj-mark-strip', tone, emission=math.exp(rng.uniform(math.log(3), math.log(40))), roughness=0.4)
-            o = boxes('obj-mark-strip', [((0, 0, 0), (thin, 0.006, long), 0)], [lamp], root, (x, y, z), (0, rng.choice((0.0, rng.uniform(-0.3, 0.3), math.pi / 2)), 0))
         note_item(o, 'mark', 'red' if family == 'red' else 'blue', (0, 0, 0), size)
     return w
 

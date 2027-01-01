@@ -590,7 +590,7 @@ profile = "match_hard_heldout"
 count = 800
 seed = 4217
 
-# Stickers, logos, lights and lit strips that are no panels, beside robots and posts that carry real ones.
+# Stickers, logos and lights that are no panels, beside robots and posts that carry real ones.
 [profiles.x7_marks]
 bright = true
 symbols = 0.4
