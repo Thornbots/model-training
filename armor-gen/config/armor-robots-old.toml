@@ -3,47 +3,75 @@
 # Stills are one picture per scene. Sequences run at 60/s.
 base = "armor-v6-stickers.toml"
 
+# The same class shows a 2 or a 4. Named so that it sorts after `sticker`, the default.
+[face_sets.sticker_4]
+dir = "${ARMOR_ASSETS}/image"
+style = "printed"
+[face_sets.sticker_4.images]
+hero = "1.png"
+engineer = "4.png"
+infantry = "3.png"
+sentry = "Sentry.png"
+base = "Base_small.png"
+outpost = "Outpost.png"
+
+[render]
+face_mix = { sticker = 1.0, sticker_4 = 0.0 }
+
 [profiles.first_still]
 bright = true
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.63
 [profiles.first_seq]
 bright = true
 robots = ["known"]
 sequence = 16
 depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.seq]
 bright = true
 robots = ["known"]
 sequence = 16
 depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.seq_dim]
 robots = ["known"]
 sequence = 16
 depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.mid]
 bright = true
 robots = ["known"]
 sequence = 60
 depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.long]
 bright = true
 robots = ["known"]
 sequence = 240
 depth = 1.0
+fours = 0.63
+close = 0.35
 [profiles.still]
 bright = true
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.63
 [profiles.still_dim]
 robots = ["known"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.63
 [profiles.check_known]
 hdri = "heldout"
 heldout = true
@@ -52,6 +80,7 @@ robots = ["known"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.56
 [profiles.check_known_dim]
 hdri = "heldout"
 heldout = true
@@ -59,6 +88,7 @@ robots = ["known"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.56
 [profiles.check_new]
 hdri = "heldout"
 heldout = true
@@ -67,6 +97,7 @@ robots = ["new"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.56
 [profiles.check_new_dim]
 hdri = "heldout"
 heldout = true
@@ -74,6 +105,7 @@ robots = ["new"]
 sequence = 1
 frame_s = 0.5
 depth = 1.0
+fours = 0.56
 [profiles.clip_known]
 hdri = "heldout"
 heldout = true
@@ -81,6 +113,7 @@ bright = true
 robots = ["known"]
 sequence = 120
 depth = 1.0
+fours = 0.63
 [profiles.clip_new]
 hdri = "heldout"
 heldout = true
@@ -88,6 +121,7 @@ bright = true
 robots = ["new"]
 sequence = 120
 depth = 1.0
+fours = 0.63
 [profiles.film_known]
 hdri = "heldout"
 heldout = true
@@ -95,6 +129,7 @@ bright = true
 robots = ["known"]
 sequence = 300
 depth = 1.0
+fours = 0.63
 [profiles.film_new]
 hdri = "heldout"
 heldout = true
@@ -102,6 +137,7 @@ bright = true
 robots = ["new"]
 sequence = 300
 depth = 1.0
+fours = 0.63
 
 [[splits]]
 name = "old_first_still"

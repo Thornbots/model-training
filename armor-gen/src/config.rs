@@ -281,6 +281,10 @@ pub struct Profile {
     /// With `robots`: share of scenes that also get `depth/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<f64>,
+    /// With `robots`: share of class 2/4 robots that wear face set `sticker_4` instead of a 2.
+    pub fours: Option<f64>,
+    /// With `sequence`: share of scenes where one robot stands as near another as their bodies allow.
+    pub close: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -513,11 +517,13 @@ impl Config {
                 }
             }
             let apart = p.objects || p.match_hard || p.reach.is_some();
-            if p.robots.is_empty() && (p.sequence.is_some() || p.frame_s.is_some() || p.depth.is_some())
+            if p.robots.is_empty()
+                && (p.sequence.is_some() || p.frame_s.is_some() || p.depth.is_some() || p.fours.is_some() || p.close.is_some())
                 || p.sequence == Some(0)
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
-                || p.depth.is_some_and(|v| !(0.0..=1.0).contains(&v))
+                || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
+                || p.close.is_some() && p.sequence.is_none()
             {
                 bail!(
                     "profile {}: sequence and depth need robots, and a sequence has no objects, match_hard or reach",

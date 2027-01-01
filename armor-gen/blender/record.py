@@ -128,7 +128,7 @@ def robot_entry(bot, cam, scene, graph, k, w, h, belongs, view, labelled, ends, 
     ahead = bot['panels'][0].matrix_world.translation - centre
     state = [*centre, *mo['v'], *mo['a'], math.atan2(ahead.y, ahead.x), mo['w'], bot['r'][0], bot['dz'], bot['r'][1]]
     out = dict(
-        id=bot['id'], design=bot['design'], number=NUMBERS[bot['kind']][bot['cls'] % 4], class_id=bot['cls'], colour=('blue', 'red')[bot['color']], lit=bot['lit'],
+        id=bot['id'], design=bot['design'], number=bot['number'], class_id=bot['cls'], colour=('blue', 'red')[bot['color']], lit=bot['lit'],
         panel_type=bot['kind'], T_world_robot=rows(frame), velocity_world=[round(v, 6) for v in mo['v']], acceleration_world=[round(v, 6) for v in mo['a']],
         spin=round(mo['w'], 6), spin_accel=round(mo['wa'], 6), state14=[round(v, 6) for v in state], body_box=bot['box'],
         turret_yaw=round((bot['yaw'].rotation_euler.z if bot['yaw'] else 0.0) - bot['axis'], 5), turret_pitch=round(bot['pitch'].rotation_euler.y if bot['pitch'] else 0.0, 5),

@@ -122,6 +122,9 @@ never trained on.
   the tracker's 14 values. `mask/` and `depth/` (`depth` = share of scenes, here all) are half size: pixel (x, y) is (2x, 2y) in the picture. Depth is in
   whole millimetres along the optical axis, without noise or holes; 0 is beyond 65 m. `blender/record.py` lists
   every field.
+- `fours` (profile): share of sticker robots of class 2/4 that show a 4, from face set `sticker_4`; the record's `number`
+  says which. Dot matrix has no 2.
+- `close` (profile): share of clips where one robot's path is moved as near another's as their boxes allow.
 - `scripts/check_record.py DIR...` projects each record back onto its picture and labels and checks sizes, tilt, ids and
   motion. `--sheet OUT.jpg --pick 50` draws them for a look by eye.
 - `scripts/check_faces.py LIBRARY.npz DIR...` reads the number and colour each clear panel shows in the finished picture and

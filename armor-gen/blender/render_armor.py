@@ -76,6 +76,7 @@ ORBIT_MAX = PROFILE.get('orbit_distance_max_m')
 RIG_YAW = PROFILE.get('rig_yaw_jitter_rad')
 RIG_PITCH = PROFILE.get('rig_pitch_jitter_rad')
 MB_P = PROFILE.get('motion_blur_p', 0.22)
+FOURS, CLOSE = PROFILE.get('fours') or 0.0, PROFILE.get('close') or 0.0
 MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
 OCCLUDER_P = PROFILE.get('occluder_p')
@@ -934,11 +935,14 @@ def make_robot(location, yaw, color, cls, rng, lit=True, spin=0.0, parent=None):
         root.keyframe_insert(data_path='rotation_euler', frame=frame)
     if spin:
         s.frame_set(1)
-    entries = []
+    entries, number = [], record.NUMBERS['old' if STICKER else 'led'][identity]
+    if STICKER and number == '2':  # a class of two numbers; two alike robots stay alike
+        who = 0 if seq.get('twins') and len(bots) < 2 else len(bots)
+        number = '4' if random.Random(f'{a.seed}-{cur_scene_idx}-{who}-four').random() < FOURS else '2'
     for m in mounts:
-        panel, fs = attach_panel(root, m['xyz'], m['rpy'], cls, color, identity, False, False, False, bmat, fmat, lit=lit)
+        panel, fs = attach_panel(root, m['xyz'], m['rpy'], cls, color, identity, False, 'sticker_4' if STICKER and number == '4' else False, False, bmat, fmat, lit=lit)
         entries.append((root, cls, color, identity, fs, lit, panel))
-    bot = dict(id=len(bots) + 1, root=root, design=design, cls=cls, color=color, lit=lit, kind='old' if STICKER else 'led', axis=axis,
+    bot = dict(id=len(bots) + 1, root=root, design=design, cls=cls, number=number, color=color, lit=lit, kind='old' if STICKER else 'led', axis=axis,
                panels=[e[6] for e in entries], yaw=yaw_joint, pitch=pitch_joint, motion=dict(v=(0.0, 0.0, 0.0), a=(0.0, 0.0, 0.0), w=0.0, wa=0.0))
     bpy.context.view_layer.update()
     record.register(bot)
@@ -2472,6 +2476,49 @@ def sequence_times(length):
     return [i / 30 for i in range(int(length * 30) + 1)] + [length]
 
 
+def bodies_apart(p, q, times):
+    """Smallest gap between two robots' boxes seen from above, at any of `times`; negative when they overlap."""
+    least = 9.0
+    for t in times:
+        boxes = []
+        for r in (p, q):
+            m, box = r['path'].at(t), r['bot']['box']
+            c, n = math.cos(m['yaw']), math.sin(m['yaw'])
+            x, y = box['centre'][:2]
+            boxes.append(((m['x'] + c * x - n * y, m['y'] + n * x + c * y), ((c, n), (-n, c)), (box['size'][0] / 2, box['size'][1] / 2)))
+        (o, u, h), (w, v, k) = boxes
+        reach = lambda axis, axes, half: sum(abs(axis[0] * e[0] + axis[1] * e[1]) * s for e, s in zip(axes, half))
+        least = min(least, max(abs((w[0] - o[0]) * e[0] + (w[1] - o[1]) * e[1]) - reach(e, u, h) - reach(e, v, k) for e in (*u, *v)))
+        if least < 0:
+            break
+    return least
+
+
+def stand_close(eye, free, times):
+    """In a share of clips, move one robot's path as near to another's as their bodies allow, mostly half behind it.
+
+    Own random stream: every other scene stays as it was."""
+    rng, flat = random.Random(f'{a.seed}-{cur_scene_idx}-close'), [q for q in seq['bots'] if not q['plane']]
+    if len(flat) < 2 or rng.random() >= CLOSE:
+        return
+    first, other = flat[0], rng.choice(flat[1:])
+    fine = [i / 120 for i in range(int(seq['length'] * 120) + 1)]
+    (x, y), here, old = (first['path'].at(seq['length'] / 2)[k] for k in 'xy'), other['path'].at(seq['length'] / 2), other['path'].start
+    for _ in range(30):
+        way = math.atan2(y - eye[1], x - eye[0]) + (rng.gauss(0, 0.7) if rng.random() < 0.8 else rng.uniform(-math.pi, math.pi))
+        for d in (0.50 + 0.02 * i for i in range(36)):
+            other['path'].start = (old[0] + x + d * math.cos(way) - here['x'], old[1] + y + d * math.sin(way) - here['y'])
+            if bodies_apart(first, other, fine) > 0.03:
+                break
+        else:
+            continue
+        track = [(q['x'], q['y']) for q in map(other['path'].at, times)]
+        if all(map(free, track)) and all(apart(p, q) > 0.85 for r in flat if r not in (first, other) for p, q in zip(track, r['track'])):
+            other['track'][:] = track  # the same list the camera keeps clear of
+            return
+    other['path'].start = old
+
+
 def sequence_scene(rng, room):
     """Robots on paths, walls, posts and ramps between them, and a moving camera; returns pending."""
     length, jump = (SEQUENCE - 1) * FRAME_S, FRAME_S > 0.1
@@ -2535,7 +2582,7 @@ def sequence_scene(rng, room):
             cube('seq-lamp', (x, y, h * rng.uniform(0.6, 0.9)), (w * rng.uniform(0.4, 0.9), 0.15, rng.uniform(0.010, 0.032)), rng.choice(distractor_mats), rotation=(0, 0, turn))
             fixed.append((x, y, 0.20))
 
-    seq.update(bots=[], length=length, jump=jump, aim=None)
+    seq.update(bots=[], length=length, jump=jump, aim=None, twins=twins)
     middle_of = lambda path: (path.at(length / 2)['x'], path.at(length / 2)['y'])
     number = rng.randrange(8)
     number = number if lap is None else lap % 8
@@ -2591,6 +2638,8 @@ def sequence_scene(rng, room):
             bot['pitch'].rotation_euler.y = min(bot['pitch'].rotation_euler.y, 0.0)
         seq['bots'].append(dict(bot=bot, path=path, track=track, rolls=robot_wheels(bot, path, length), hold=hold, head=bot['yaw'].rotation_euler.z, sweep=rng.uniform(-1.5, 1.5) if rng.random() < 0.4 else 0.0, plane=ramp, drive=kind, turning=turning))
     bpy.context.view_layer.update()
+    if CLOSE and not jump and not twins:
+        stand_close(eye, lambda q: inside(*q, 0.45) and apart(q, eye) > clearance and all(apart(q, f) > f[2] + 0.48 for f in fixed), times)
 
     # Camera: height, lens and mount angle stay. In 60% it drives and follows a robot, sweeps or looks away and back.
     live = [q for q in seq['bots'] if q['bot']['lit']] or seq['bots']
