@@ -90,7 +90,7 @@ def main() -> None:
             tag, t = f'{split}_{start:06d}', time.time()
             try:
                 subprocess.run([h['python'], work / 'gen/scripts/render_chunk.py', '--work', work, '--split', split, '--start', str(start),
-                                '--end', str(start + a.size), '--min-free-gb', str(a.min_free_gb), *(x for k in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice')
+                                '--end', str(start + a.size), '--min-free-gb', str(a.min_free_gb), *(x for k in ('blender', 'python', 'sim', 'hdri', 'device', 'threads', 'nice', 'timeout') if k in h
                                                                for x in (f'--{k}', str(h[k])))], check=True, capture_output=True, text=True)
                 dt = time.time() - t
                 box = f'{a.hub_root}/farm/inbox/{tag}.{a.host}'
