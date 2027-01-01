@@ -285,6 +285,13 @@ fn blank(crop: &Crop) -> bool {
     hi - lo < 14.0
 }
 
+/// A lamp mirrored in a sticker panel whitens most of its face.
+fn washed(crop: &[[f32; 3]]) -> bool {
+    let face = || (2..N - 2).flat_map(|y| (7..N - 7).map(move |x| y * N + x));
+    let white = face().filter(|&i| crop[i].iter().all(|v| *v > 170.0)).count();
+    white as f64 > 0.6 * face().count() as f64
+}
+
 struct Seen {
     bad: Vec<String>,
     /// None when it is too unclear to count.
@@ -323,7 +330,7 @@ fn read(lib: &Library, p: &Panel) -> Seen {
         }
     }
     let dark = blank(&p.crop);
-    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.7) {
+    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.7 || lib.sticker && washed(&p.crop)) {
         if dark && p.crop.iter().flatten().map(|x| *x as f64).sum::<f64>() / ((N * N * 3) as f64) < 60.0 {
             bad.push(format!("is dark, record says lit {}", p.number));
         }

@@ -69,6 +69,11 @@ def bars(crop):
     return float(edge[np.argsort(-np.abs(edge))[:len(edge) // 5]].mean())
 
 
+def washed(crop):
+    """A lamp mirrored in a sticker panel whitens most of its face."""
+    return float((crop.min(2)[2:-2, 7:-7] > 170).mean()) > 0.6
+
+
 def main():
     if sys.argv[1] == 'learn':
         items = [c for d in sys.argv[3:] for c in crops(d)]
@@ -94,7 +99,7 @@ def main():
             red = c['colour'] == 'red'
             if hue is not None and (hue > 0) != red and ((bars if lib['sticker'] else dots)(c['crop']) > 0) != red:
                 bad.append((c['where'], f"shows {'red' if hue > 0 else 'blue'}, record says {c['colour']}"))
-            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.7):
+            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.7 or lib['sticker'] and washed(c['crop'])):
                 unclear += 1
                 if dark and c['crop'].mean() < 60:
                     bad.append((c['where'], f"is dark, record says lit {c['number']}"))

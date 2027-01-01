@@ -114,20 +114,21 @@ fn output(cmd: &mut Command) -> Result<String> {
 
 /// Claims the first free one of `names` in one round trip. mkdir is atomic, so two machines never get the same chunk.
 fn claim(claims: &str, names: &[String]) -> Result<Option<String>> {
-    let (host, dir) = claims.split_once(':').map_or((None, claims), |(h, d)| (Some(h), d));
-    let script = format!("cd {dir} || exit 1; while read -r n; do mkdir \"$n\" 2>/dev/null && echo \"$n\" && break; done; exit 0");
-    let mut cmd = match host {
-        Some(h) => {
-            let mut c = Command::new("ssh");
-            c.args(["-o", "ConnectTimeout=20", h, &format!("bash -c '{script}'")]);
-            c
+    let Some((host, dir)) = claims.split_once(':') else {
+        ensure!(Path::new(claims).is_dir(), "no access to the claims");
+        for n in names {
+            // Not the mkdir program: the one in uutils gives two callers at once the same folder.
+            match fs::create_dir(Path::new(claims).join(n)) {
+                Ok(()) => return Ok(Some(n.clone())),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e.into()),
+            }
         }
-        None => {
-            let mut c = Command::new("bash");
-            c.args(["-c", &script]);
-            c
-        }
+        return Ok(None);
     };
+    let script = format!("cd {dir} || exit 1; while read -r n; do mkdir \"$n\" 2>/dev/null && echo \"$n\" && break; done; exit 0");
+    let mut cmd = Command::new("ssh");
+    cmd.args(["-o", "ConnectTimeout=20", host, &format!("bash -c '{script}'")]);
     let mut p = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     // The reader stops at the first free name, so the rest may hit a closed pipe.
     let _ = p.stdin.take().unwrap().write_all((names.join("\n") + "\n").as_bytes());
@@ -487,7 +488,10 @@ mod tests {
         let got: Mutex<Vec<String>> = Mutex::default();
         std::thread::scope(|s| {
             for _ in 0..8 {
-                s.spawn(|| got.lock().unwrap().push(claim(&at, &names).unwrap().unwrap()));
+                s.spawn(|| {
+                    let one = claim(&at, &names).unwrap().unwrap();
+                    got.lock().unwrap().push(one);
+                });
             }
         });
         let mut got = got.into_inner().unwrap();
