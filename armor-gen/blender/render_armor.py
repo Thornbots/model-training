@@ -831,6 +831,7 @@ def build_sentry_robot(location, yaw, spin, color, rng, lit=True):
         part('carrier', robot_meshes[f'carrier_{i}'], carrier, mat=rng.choice(chassis_mats))
         wheel = part('wheel', robot_meshes[f'wheel_{i}'], carrier, mat=chassis_mats[0])
         wheel.rotation_euler[1 - i % 2] = rng.uniform(-math.pi, math.pi)
+        wheel['roll'] = [1 - i % 2, max(wheel.dimensions) / 2, 1.0, 0.0]
     led_mat = bar_mats[color][rng.randrange(len(bar_mats[color]))] if lit else unlit_bar_mat
     cube('referee indicator', (0, 0.16, 0.30), (0.20, 0.015, 0.012), led_mat, robot)
     return robot
@@ -2440,12 +2441,12 @@ SEQ_ROBOTS = (3, 24, 26, 20, 15, 12)  # chances of 0 to 5 robots in %; walls, ed
 
 
 SEQ_BANDS = ((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0))
+CLIP_BANDS = ((0.75, 1.6), (1.6, 3.0), (3.0, 5.5), (5.5, 8.0))  # training clips: half of the first robots are close
 
 
-def seq_distance(rng, band=None):
+def seq_distance(rng):
     """Camera to robot centre: a quarter each in 0.5-2, 2-4, 4-6 and 6-8 m."""
-    lo, hi = rng.choice(SEQ_BANDS)
-    return rng.uniform(*(SEQ_BANDS[band] if band is not None else (lo, hi)))
+    return rng.uniform(*rng.choice(SEQ_BANDS))
 
 
 def sequence_times(length):
@@ -2464,8 +2465,11 @@ def sequence_scene(rng, room):
     lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
     # Training clips take turns: every 32 in a row have each number with each distance once.
     lap = None if a.heldout or jump else cur_scene_idx
-    near = seq_distance(rng, None if lap is None else (lap + lap // 8) % 4)
+    near = seq_distance(rng)
+    if lap is not None:
+        near = rng.uniform(*CLIP_BANDS[(lap + lap // 8) % 4])
     twins = len(lits) > 1 and lits[1] and not jump and rng.random() < 0.32  # two alike robots cross in view
+    beyond = near + 0.55 if lap is not None and near < 1.6 else 0.0  # leave a close robot its place: walls stand behind it
 
     # A ramp carries one robot; its plane tilts up to 15 degrees.
     plane = None
@@ -2486,13 +2490,13 @@ def sequence_scene(rng, room):
     # Walls, boxes and posts that hide robots for a while.
     for _ in range(rng.choice((2, 3, 4, 5, 6) if jump else (0, 1, 1, 2, 3))):
         for _ in range(20):
-            d, side = rng.uniform(0.35, 0.8) * max(2.4, near), rng.uniform(-0.45, 0.45)
+            d, side = rng.uniform(0.35, 0.8) * max(2.4, near) + beyond, rng.uniform(-0.45, 0.45)
             x, y = (rng.uniform(-3.5, 3.5), rng.uniform(-3.0, 4.5)) if jump else (eye[0] + d * side, eye[1] + d)
             kind = rng.choice(('post', 'wall', 'low', 'box'))
             size = dict(post=(rng.uniform(0.03, 0.12),) * 2 + (rng.uniform(0.6, 1.8),), wall=(rng.uniform(0.4, 1.3), 0.08, rng.uniform(0.35, 0.9)),
                         low=(rng.uniform(0.6, 1.8), 0.10, rng.uniform(0.10, 0.30)), box=(rng.uniform(0.3, 0.6), rng.uniform(0.3, 0.6), rng.uniform(0.25, 0.7)))[kind]
             radius = math.hypot(*size[:2]) / 2
-            if inside(x, y, 0.3) and (jump or apart((x, y), eye) > radius + 1.0) and all(apart((x, y), q) > radius + q[2] + 0.1 for q in fixed):
+            if inside(x, y, 0.3) and (jump or apart((x, y), eye) > radius + max(1.0, beyond)) and all(apart((x, y), q) > radius + q[2] + 0.1 for q in fixed):
                 cube(f'seq-{kind}', (x, y, size[2] / 2), size, rng.choice(wall_mats + chassis_mats + [prop_mats['cardboard'], prop_mats['metal_rack']]), rotation=(0, 0, rng.uniform(-0.7, 0.7)))
                 fixed.append((x, y, radius))
                 break
@@ -2504,7 +2508,7 @@ def sequence_scene(rng, room):
         add_decoys(rng, Vector((eye[0] + rng.uniform(-1, 1), eye[1] + rng.uniform(2.5, 5.0), 0)), places)
         fixed += [(q.x, q.y, 0.40) for q in places[known:]]
     for _ in range(rng.choice((0, 0, 1, 2, 3))):
-        d, side = rng.uniform(1.5, 8.0), rng.uniform(-0.6, 0.6)
+        d, side = rng.uniform(max(1.5, beyond), 8.0), rng.uniform(-0.6, 0.6)
         x, y, h, w = eye[0] + d * side, eye[1] + d, rng.uniform(0.15, 0.5), rng.uniform(0.16, 0.38)
         if inside(x, y, 0.0) and all(apart((x, y), q) > q[2] + 0.35 for q in fixed):
             turn = rng.uniform(-math.pi, math.pi)
@@ -2524,7 +2528,7 @@ def sequence_scene(rng, room):
         for attempt in range(160):
             slow = max(0.0, 1.0 - attempt / 155)  # give up speed rather than the robot
             drive = motion.drive_rates(rng, length, (4.0 if not ramp else 1.5) * slow, kind)[1]
-            turning, spin = motion.spin_rates(rng, length)
+            turning, spin = motion.spin_rates(rng, length, always=lap is not None and i == 0 and near < 3.0)
             if parked:
                 turning, spin = 'still', motion.Blend([0.0], [(0.0,)])
             if ramp:
@@ -2566,7 +2570,7 @@ def sequence_scene(rng, room):
         hold = bot['design'] != 'lifter' and rng.random() < 0.5
         if hold:
             bot['pitch'].rotation_euler.y = min(bot['pitch'].rotation_euler.y, 0.0)
-        seq['bots'].append(dict(bot=bot, path=path, track=track, hold=hold, head=bot['yaw'].rotation_euler.z, sweep=rng.uniform(-1.5, 1.5) if rng.random() < 0.4 else 0.0, plane=ramp, drive=kind, turning=turning))
+        seq['bots'].append(dict(bot=bot, path=path, track=track, rolls=robot_wheels(bot, path, length), hold=hold, head=bot['yaw'].rotation_euler.z, sweep=rng.uniform(-1.5, 1.5) if rng.random() < 0.4 else 0.0, plane=ramp, drive=kind, turning=turning))
     bpy.context.view_layer.update()
 
     # Camera: height, lens and mount angle stay. In 60% it drives and follows a robot, sweeps or looks away and back.
@@ -2607,7 +2611,7 @@ def sequence_scene(rng, room):
     for n in range(SEQUENCE if jump else 1):
         target = rng.choice(seq['bots']) if seq['bots'] and (jump or rng.random() < 0.3) else live[0] if live else None
         seq['eye'].append(viewpoint(rng, n * FRAME_S, target) if jump else camera(rng, moving))
-        mode = 'ahead' if not target or not (moving or jump) else 'follow' if jump else rng.choices(('follow', 'sweep', 'glance'), (60, 22, 18))[0]
+        mode = 'ahead' if not target or not (moving or jump) else 'follow' if jump else rng.choices(('follow', 'sweep', 'glance'), (60, 22, 18) if lap is None or SEQUENCE > 16 else (80, 12, 8))[0]
         cut = rng.random() < 0.10  # near the side of the picture
         seq['looks'].append(dict(
             mode=mode, target=target, lag=rng.uniform(0.02, 0.18), face=rng.uniform(-math.pi, math.pi) if jump else math.pi / 2,
@@ -2637,6 +2641,22 @@ def sequence_scene(rng, room):
     return pending
 
 
+def robot_wheels(bot, path, length):
+    """[(wheel, its axle's axis, turn at the start, motion.Roll)] of a robot."""
+    bpy.context.view_layer.update()
+    root, out = record.rigid(bot['root'].matrix_world).inverted(), []
+    for o in bot['root'].children_recursive:
+        if 'roll' not in o:
+            continue
+        axis, radius, gx, gy = o['roll']
+        m, axis = root @ record.rigid(o.matrix_world), int(axis)
+        axle = Vector((m[0][axis], m[1][axis], 0)).normalized()
+        ahead = axle.cross(Vector((0, 0, 1)))
+        grip = ahead * gx + axle * gy
+        out.append((o, axis, o.rotation_euler[axis], motion.Roll(path, m.translation[:2], ahead[:2], grip[:2], radius, length)))
+    return out
+
+
 def sequence_robot(q, t):
     """Put one robot where it is at time t; returns its motion in world axes."""
     m = q['path'].at(t)
@@ -2644,6 +2664,8 @@ def sequence_robot(q, t):
     bot['root'].location, bot['root'].rotation_euler = (m['x'], m['y'], 0.0), (0, 0, m['yaw'])
     if q['hold']:
         bot['yaw'].rotation_euler.z = q['head'] + q['sweep'] * t - (m['yaw'] - q['path'].yaw)
+    for wheel, axis, start, roll in q['rolls']:
+        wheel.rotation_euler[axis] = start + roll.at(t)
     turn = q['plane'].rotation_euler.to_matrix() if q['plane'] else Matrix.Identity(3)
     return dict(v=tuple(turn @ Vector((*m['v'], 0.0))), a=tuple(turn @ Vector((*m['a'], 0.0))), w=m['w'], wa=m['wa'])
 
@@ -2680,7 +2702,7 @@ def sequence_eye(n, t):
 def sequence_view(n, pending, img_w, img_h):
     """Pose everything for picture n with the movement of its exposure; returns labels, truth, hfov and a note."""
     t, which = n * FRAME_S, n if seq['jump'] else 0
-    for o in [cam] + [o for q in seq['bots'] for o in (q['bot']['root'], q['bot']['yaw'])]:
+    for o in [cam] + [o for q in seq['bots'] for o in (q['bot']['root'], q['bot']['yaw'], *(w[0] for w in q['rolls']))]:
         o.animation_data_clear()
     cam.data.lens = 36 / (2 * math.tan(math.radians(seq['hfov'] / 2)))
     hints = None
@@ -2696,6 +2718,8 @@ def sequence_view(n, pending, img_w, img_h):
             root = q['bot']['root']
             root.keyframe_insert(data_path='location', frame=frame)
             root.keyframe_insert(data_path='rotation_euler', frame=frame)
+            for wheel, axis, _, _ in q['rolls']:
+                wheel.keyframe_insert(data_path='rotation_euler', index=axis, frame=frame)
             if q['hold']:
                 q['bot']['yaw'].keyframe_insert(data_path='rotation_euler', frame=frame)
     s.render.use_motion_blur, s.render.motion_blur_shutter = True, 1.0

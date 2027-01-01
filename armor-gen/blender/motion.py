@@ -78,8 +78,33 @@ def drive_rates(rng, length, top=4.0, kind=None):
     return kind, knots(rng, length, draw, A_MAX, kind == 'steady')
 
 
-def spin_rates(rng, length, top=2 * 2 * math.pi):
-    kind = rng.choices(('still', 'steady', 'change'), (25, 45, 30))[0]
+def spin_rates(rng, length, top=2 * 2 * math.pi, always=False):
+    """`always`: never still, and mostly fast."""
+    kind = rng.choices(('still', 'steady', 'change'), (0 if always else 25, 45, 30))[0]
     if kind == 'still':
         return kind, Blend([0.0], [(0.0,)])
-    return kind, knots(rng, length, lambda: (rng.uniform(-top, top),), SPIN_A_MAX, kind == 'steady')
+    return kind, knots(rng, length, lambda: (rng.choice((-1, 1)) * rng.uniform(0.2 * top, top) if always else rng.uniform(-top, top),), SPIN_A_MAX, kind == 'steady')
+
+
+class Roll:
+    """Turn of a wheel that rolls without slipping as its robot follows `path`.
+
+    The robot's frame holds the wheel's place (x, y), the unit direction `ahead` in which it rolls for a positive turn about
+    its axle, and the direction `grip` in which the ground holds it: `ahead` for plain and omni wheels, along the roller's
+    axis for mecanum ones."""
+
+    STEP = 1 / 480
+
+    def __init__(self, path, place, ahead, grip, radius, length):
+        self.sums, self.first = [0.0], -0.02
+        along = (ahead[0] * grip[0] + ahead[1] * grip[1]) * radius
+        for i in range(int((length + 0.04) / self.STEP) + 2):
+            q = path.at(self.first + (i + 0.5) * self.STEP)
+            c, s = math.cos(q['yaw']), math.sin(q['yaw'])
+            vx, vy = q['v'][0] * c + q['v'][1] * s - q['w'] * place[1], -q['v'][0] * s + q['v'][1] * c + q['w'] * place[0]
+            self.sums.append(self.sums[-1] + (vx * grip[0] + vy * grip[1]) / along * self.STEP)
+
+    def at(self, t):
+        u = max(0.0, min(len(self.sums) - 1.001, (t - self.first) / self.STEP))
+        i = int(u)
+        return self.sums[i] + (self.sums[i + 1] - self.sums[i]) * (u - i)

@@ -101,7 +101,7 @@ class Part:
     """One mesh object that collects shapes; `here` places the next ones."""
 
     def __init__(self, name, parent, where=None):
-        self.name, self.parent, self.where = name, parent, where or Matrix.Identity(4)
+        self.name, self.parent, self.where, self.roll = name, parent, where or Matrix.Identity(4), None
         self.v, self.f, self.mi, self.smooth, self.mats, self.here = [], [], [], [], [], Matrix.Identity(4)
 
     def raw(self, verts, faces, mat, m=None, smooth=()):
@@ -194,6 +194,8 @@ class Part:
         o = bpy.data.objects.new(self.name, me)
         bpy.context.collection.objects.link(o)
         o.parent, o.matrix_basis, o['dynamic'] = self.parent, self.where, True
+        if self.roll:
+            o['roll'] = self.roll
         return o
 
 
@@ -286,9 +288,9 @@ class Kit:
     # Running gear ----------------------------------------------------------
     def wheel(self, x, y, r, w, kind, heading=0.0, motor=True):
         """A wheel on the ground at x, y whose axle points along y when heading is 0; +y is outboard for y > 0."""
-        c, rng = self.chassis, self.rng
-        kept = c.here
-        c.here = kept @ at(x, y, r, rz=heading)
+        rng, where = self.rng, self.chassis.here @ at(x, y, r, rz=heading)
+        c = self.part('bot-wheel', where=where)
+        c.roll = [1, r, 1.0, 0.0]  # axle along its own y, radius, and the direction on the ground in which it grips
         turn = rng.uniform(0, TAU)
         side = 1 if (Matrix.Rotation(heading, 3, 'Z') @ Vector((0, 1, 0))).dot(Vector((x, y, 0))) > 0 else -1
         if kind == 'mecanum':
@@ -297,6 +299,7 @@ class Kit:
                 c.cyl((0, s * w * 0.46, 0), r * 0.80, 0.003, self.metal, 'y', 24)
             c.cyl((0, 0, 0), r * 0.42, w * 0.9, self.dark, 'y', 16)
             lean = math.pi / 4 * (1 if x * y > 0 else -1)
+            c.roll[2:] = math.sin(lean), math.cos(lean)  # along the axis of the roller that touches the ground
             for i in range(n):
                 m = Matrix.Rotation(turn + TAU * i / n, 4, 'Y') @ Matrix.Translation((0, 0, r - rr * 1.02)) @ Matrix.Rotation(lean, 4, 'Z') @ ALONG['y']
                 L = w * 0.62
@@ -317,8 +320,7 @@ class Kit:
             t = turn + TAU * i / 5
             c.cyl((r * 0.38 * math.cos(t), side * w * 0.52, r * 0.38 * math.sin(t)), 0.0035, 0.006, self.dark, 'y', 6, bevel=False)
         if motor:
-            c.cyl((0, -side * (w / 2 + 0.032), 0), min(0.024, r * 0.5), 0.06, self.dark, 'y', 16)
-        c.here = kept
+            self.chassis.cyl((0, -side * (w / 2 + 0.032), 0), min(0.024, r * 0.5), 0.06, self.dark, 'y', 16, m=at(x, y, r, rz=heading))
 
     def fender(self, x, y, r, w, reach=1.0, skirt=0.0, mat=None):
         """A curved cover over a wheel, with an optional skirt plate on its outer side."""
@@ -811,7 +813,11 @@ def d_crawler(k):
     for s in (-1, 1):
         wheels = [(-L, r), (-L * 0.35, r * 0.8), (L * 0.35, r * 0.8), (L, r + up)]
         for px, pz in wheels:
-            c.cyl((px, s * ty, pz), r * 0.72, tw * 0.9, k.metal, 'y', 18)
+            w = k.part('bot-wheel', where=at(px, s * ty, pz))
+            w.roll = [1, r, 1.0, 0.0]
+            w.cyl((0, 0, 0), r * 0.72, tw * 0.9, k.metal, 'y', 18)
+            for i in range(5):
+                w.cyl((r * 0.45 * math.cos(TAU * i / 5), s * tw * 0.45, r * 0.45 * math.sin(TAU * i / 5)), r * 0.11, 0.004, k.dark, 'y', 10, bevel=False)
         # Belt: arcs round the end wheels, straight between.
         path = [(-L + r * math.cos(t), r + r * math.sin(t)) for t in [math.pi / 2 + i * math.pi / 6 for i in range(7)]]
         path += [(L * 0.45, 0.0)] + [(L + r * math.cos(t), r + up + r * math.sin(t)) for t in [-math.pi / 3 + i * (5 * math.pi / 6) / 5 for i in range(6)]]

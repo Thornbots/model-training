@@ -41,7 +41,8 @@ def check(rec, labels, before, mask, depth):
         a, b = (np.array(q['camera']['T_world_cam']) for q in (before, rec))
         step = a[:3, :3].T @ b[:3, :3]
         turn = np.array([step[2, 1] - step[1, 2], step[0, 2] - step[2, 0], step[1, 0] - step[0, 1]]) / 2 / dt
-        spin = np.linalg.norm(turn - np.add(before['camera']['spin_cam'], rec['camera']['spin_cam']) / 2)
+        rates = np.array([before['camera']['spin_cam'], rec['camera']['spin_cam']])
+        spin = np.linalg.norm(turn - np.clip(turn, rates.min(0), rates.max(0)))  # the mean rate lies between the two
         v = np.linalg.norm((b[:3, 3] - a[:3, 3]) / dt - np.add(before['camera']['velocity_world'], rec['camera']['velocity_world']) / 2)
         if v > 0.03 or spin > 0.1:
             bad.append(('camera', f'{v:.3f} m/s, {spin:.3f} rad/s'))

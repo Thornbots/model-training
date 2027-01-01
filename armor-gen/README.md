@@ -115,6 +115,8 @@ never trained on.
 - `sequence = 16` makes each scene 16 pictures in a row, 1/60 s apart. With `frame_s` over 0.1 they are single pictures instead, each from its own camera. Robots and camera drive, turn, spin,
   stop and reverse on exact smooth paths (`blender/motion.py`), up to 4 m/s and 2 turns/s. Start and size of every chunk must be a
   multiple of `sequence`.
+- Wheels roll without slipping (`motion.Roll`); the crawler's belt and the rollers of omni and mecanum wheels do not turn.
+- In training sequences half of the first robots are 0.75-3 m away and spin; held-out ones keep an even spread of 0.85-8 m.
 - `record/<n>.json` holds the camera, every robot and all four of its panels, hidden or not: pose, speed, turn rate and
   the tracker's 14 values. `mask/` and `depth/` (`depth` = share of scenes) are half size. `blender/record.py` lists
   every field.

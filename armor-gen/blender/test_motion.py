@@ -26,6 +26,19 @@ class Motion(unittest.TestCase):
                 self.assertLessEqual(abs(q['w']), 4 * math.pi + 1e-9)
                 self.assertLessEqual(abs(q['wa']), motion.SPIN_A_MAX + 1e-9)
 
+    def test_wheels_roll_without_slipping(self):
+        straight = motion.Path(0.0, 0.0, 0.7, motion.Blend([0.0], [(2 * math.cos(0.7), 2 * math.sin(0.7))]), motion.Blend([0.0], [(0.0,)]))
+        self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (1, 0), (1, 0)), 2 * 0.5 / 0.1, places=3)
+        self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (0, 1), (0, 1)), 0.0, places=3)
+        lean = (math.sqrt(0.5), math.sqrt(0.5))
+        self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (1, 0), lean), 2 * 0.5 / 0.1, places=3)
+        spinning = motion.Path(0.0, 0.0, 0.0, motion.Blend([0.0], [(0.0, 0.0)]), motion.Blend([0.0], [(3.0,)]))
+        self.assertAlmostEqual(self.turned(spinning, (0.0, 0.3), (1, 0), (1, 0)), -3 * 0.3 * 0.5 / 0.1, places=3)
+
+    def turned(self, path, place, ahead, grip):
+        roll = motion.Roll(path, place, ahead, grip, 0.1, 1.0)
+        return roll.at(0.75) - roll.at(0.25)
+
 
 if __name__ == '__main__':
     unittest.main()
