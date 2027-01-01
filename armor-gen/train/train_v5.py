@@ -23,6 +23,7 @@ os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 
 import albumentations as A
 import cv2
+import numpy as np
 import torch
 from ultralytics import YOLO
 from ultralytics.data.augment import RandomPerspective
@@ -65,6 +66,46 @@ RECIPES = {
 
 def now() -> str:
     return dt.datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+class Smear:
+    """Straight motion blur on a share of the pictures, with or without panels, before brightness and sensor noise.
+
+    Blurs light, not pixel values. Never longer than the narrowest labelled panel, so every number keeps a trace.
+    In half of the blurred pictures, lights count as 1 to 4 times brighter than white: a real lamp is, and leaves
+    a brighter streak.
+    """
+    LIGHT = (np.arange(256, dtype=np.float32) / 255) ** 2.2
+    PIXEL = np.round(255 * (np.arange(4096) / 4095) ** (1 / 2.2)).astype(np.uint8)
+
+    def __init__(self, share, low, mode, high):
+        self.share, self.range, self.rng, self.pid = share, (low, mode, high), None, None
+
+    @classmethod
+    def apply(cls, img, length, angle, glow=1.0):
+        c = int(length / 2) + 2
+        kernel, d = np.zeros((2 * c + 1,) * 2, np.float32), np.array([np.cos(angle), np.sin(angle)]) * length / 2
+        cv2.line(kernel, *(tuple(int(round((c + k * v) * 16)) for v in d) for k in (-1, 1)), 1.0, 1, cv2.LINE_AA, 4)
+        light = cls.LIGHT[img]
+        if glow > 1:
+            light = light * (1 + (glow - 1) * np.clip((light - 0.8) / 0.2, 0, 1))
+        light = np.clip(cv2.filter2D(light, -1, kernel / kernel.sum(), borderType=cv2.BORDER_REPLICATE), 0, 1)
+        return cls.PIXEL[(light * 4095 + 0.5).astype(np.int32)]
+
+    def __call__(self, labels):
+        if self.pid != os.getpid():  # one stream per loader worker, apart from everyone else's random numbers
+            self.pid, info = os.getpid(), torch.utils.data.get_worker_info()
+            self.rng = np.random.default_rng([20270101, info.id if info else 0])
+        (use, angle, bright, glow), length = self.rng.random(4), self.rng.triangular(*self.range)
+        inst = labels['instances']
+        if use >= self.share:
+            return labels
+        if len(inst):
+            b, w = inst.bboxes, labels['img'].shape[1] if inst.normalized else 1
+            length = min(length, float((b[:, 2] if inst._bboxes.format == 'xywh' else b[:, 2] - b[:, 0]).min()) * w)
+        if length >= 2:
+            labels['img'] = np.ascontiguousarray(self.apply(labels['img'], length, angle * np.pi, 4 ** glow if bright < 0.5 else 1.0))
+        return labels
 
 
 class Status:
@@ -230,7 +271,7 @@ def save_mid(t, folder: Path):
     tmp.replace(new)
 
 
-def make_trainer(recipe: dict, rule=None, alarm=None):
+def make_trainer(recipe: dict, rule=None, alarm=None, smear=None):
     class DatasetV5(YOLODataset):
         def build_transforms(self, hyp):
             transforms = super().build_transforms(hyp)
@@ -242,6 +283,8 @@ def make_trainer(recipe: dict, rule=None, alarm=None):
                 affine[0].size = CANVAS_WH
                 at = max(0, len(transforms.transforms) - 4)
                 transforms.transforms.insert(at, ArmorDomainTransformV9(**recipe['domain']))
+                if smear:
+                    transforms.transforms.insert(at, Smear(*smear))
             return transforms
 
     class TrainerV5(ArmorPoseTrainerV9):
@@ -298,6 +341,8 @@ def main() -> None:
                    help='bar spacing in input pixels below which the number does not count in the class loss')
     p.add_argument('--small', type=float, nargs=2, default=[1, 0], metavar=('WEIGHT', 'PX'),
                    help='class loss weight of readable panels with a bar spacing under PX')
+    p.add_argument('--smear', type=float, nargs=4, metavar=('SHARE', 'LOW', 'MODE', 'HIGH'),
+                   help='share of pictures with motion blur; its shortest, most likely and longest length in input pixels')
     p.add_argument('--fp32-layers', type=int, nargs='*', default=[22], help='layers kept in 32-bit under mixed precision')
     p.add_argument('--save-minutes', type=float, default=15, help='minutes between checkpoints inside an epoch')
     p.add_argument('--domain', nargs='*', default=[], metavar='KEY=VALUE', help='override any camera augmentation')
@@ -389,7 +434,7 @@ def main() -> None:
         model.add_callback(ev, fn)
     status.write(force=True, total=a.epochs, note='starting')
     try:
-        trainer = make_trainer(recipe, rule, alarm)
+        trainer = make_trainer(recipe, rule, alarm, a.smear)
         if a.resume:
             model.train(resume=True, trainer=trainer, augmentations=recipe['albu']())
         else:

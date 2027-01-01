@@ -319,6 +319,8 @@ def main():
     q.add_argument('--iou', type=float, default=0.5)
     q.add_argument('--part')
     q.add_argument('--json', type=Path)
+    q.add_argument('--source', help='with --json: where the model is described')
+    q.add_argument('--notes', help='with --json: model, input size, confidence')
     q = sub.add_parser('compare')
     q.add_argument('detections', nargs='+')
     for k in ('old', 'led', 'real'):
@@ -338,7 +340,8 @@ def main():
             out[c] = score_set(det, a.set, c, a.iou, a.part)
             print_set(a.set.name, c, out[c])
         if a.json:
-            a.json.write_text(json.dumps(out, indent=1) + '\n')
+            text = {k: getattr(a, k) for k in ('source', 'notes') if getattr(a, k)}
+            a.json.write_text(json.dumps({**text, **out}, indent=1) + '\n')
     elif a.do == 'compare':
         (equal_precision if a.equal_precision else compare)(a.detections, [(k, getattr(a, k)) for k in ('old', 'led', 'real')])
     elif not accept(a.limits, a.sets, a.detections, a.model):
