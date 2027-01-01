@@ -33,7 +33,7 @@ def read_labels(path: Path, w: int, h: int):
             cid, cx, cy, bw, bh = v[:5]
             boxes.append([(cx - bw / 2) * w, (cy - bh / 2) * h, (cx + bw / 2) * w, (cy + bh / 2) * h])
             cids.append(int(cid))
-            kpts.append(np.array(v[5:17]).reshape(4, 3) * [w, h, 1])
+            kpts.append(np.array(v[5:17] if len(v) == 17 else [0.0] * 12).reshape(4, 3) * [w, h, 1])  # real labels may have no corners
     return np.clip(np.array(boxes, float).reshape(-1, 4), 0, [w, h, w, h]), cids, kpts
 
 
