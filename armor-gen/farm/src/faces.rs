@@ -145,14 +145,45 @@ struct Panel {
     number: String,
     red: bool,
     crop: Crop,
+    smear: f64,
     /// Scene, robot and side: the same panel through a clip.
     track: (usize, Option<String>, String),
     frame: Option<i64>,
     scene: String,
 }
 
+/// The panel's middle in the picture, when all its corners have a place there.
+fn middle(p: &serde_json::Value) -> Option<[f64; 2]> {
+    let c = p["corners_px"].as_array()?;
+    let mut sum = [0.0; 2];
+    for q in c {
+        sum = [sum[0] + q[0].as_f64()?, sum[1] + q[1].as_f64()?];
+    }
+    Some(sum.map(|v| v / c.len() as f64))
+}
+
+/// How far the panel's middle moves in the picture while the shutter is open, as a share of its width.
+fn smear(frames: &[Frame], i: usize, robot: &serde_json::Value, p: &serde_json::Value) -> f64 {
+    let rec = &frames[i].rec;
+    let Some(here) = middle(p).filter(|_| !rec["sequence"].is_null()) else {
+        return 0.0;
+    };
+    let far = [i.checked_sub(1), Some(i + 1)]
+        .into_iter()
+        .flatten()
+        .filter_map(|j| Some(&frames.get(j)?.rec))
+        .filter(|r| r["sequence"] == rec["sequence"])
+        .flat_map(|r| items(&r["robots"]).iter().filter(|b| b["id"] == *robot))
+        .flat_map(|b| items(&b["panels"]).iter().filter(|q| q["side"] == p["side"]))
+        .filter_map(middle)
+        .map(|q| (q[0] - here[0]).hypot(q[1] - here[1]))
+        .fold(0.0, f64::max);
+    far * num(&rec["exposure_s"]) * 60.0 / num(&p["box_width"])
+}
+
 /// Each whole, lit, labelled panel within 50 degrees and at least 18 px wide.
-fn panels(at: usize, chunk: &Path, f: &Frame) -> Result<Vec<Panel>> {
+fn panels(at: usize, chunk: &Path, frames: &[Frame], i: usize) -> Result<Vec<Panel>> {
+    let f = &frames[i];
     let (mut out, mut im) = (vec![], None);
     let sequence = f.rec["sequence"].as_str().map(String::from);
     for r in items(&f.rec["robots"]) {
@@ -178,6 +209,7 @@ fn panels(at: usize, chunk: &Path, f: &Frame) -> Result<Vec<Panel>> {
                 number: r["number"].as_str().unwrap_or("").into(),
                 red: r["colour"] == "red",
                 crop: warp(im, q),
+                smear: smear(frames, i, &r["id"], p),
                 track: (at, sequence.clone(), format!("robot {} {side}", r["id"])),
                 frame: f.rec["frame"].as_i64(),
                 scene: format!("('{}', {quoted})", chunk.display()),
@@ -330,7 +362,7 @@ fn read(lib: &Library, p: &Panel) -> Seen {
         }
     }
     let dark = blank(&p.crop);
-    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.7 || lib.sticker && washed(&p.crop)) {
+    if dark || best < 0.6 || seen != p.number && (gap < 0.08 || best < 0.7 || p.smear > 0.12 || lib.sticker && washed(&p.crop)) {
         if dark && p.crop.iter().flatten().map(|x| *x as f64).sum::<f64>() / ((N * N * 3) as f64) < 60.0 {
             bad.push(format!("is dark, record says lit {}", p.number));
         }
@@ -359,15 +391,15 @@ fn apart(a: &Crop, b: impl Fn(usize, usize) -> f32) -> f64 {
 
 /// The report's lines, and whether every panel shows what its record says.
 pub fn report(lib: &Library, chunks: &[(PathBuf, Vec<Frame>)]) -> Result<(Vec<String>, bool)> {
-    let work: Vec<(usize, &Path, &Frame)> = chunks
+    let work: Vec<(usize, &Path, &[Frame], usize)> = chunks
         .iter()
         .enumerate()
-        .flat_map(|(i, (c, f))| f.iter().map(move |f| (i, c.as_path(), f)))
+        .flat_map(|(i, (c, f))| (0..f.len()).map(move |j| (i, c.as_path(), f.as_slice(), j)))
         .collect();
     let found: Vec<(Panel, Seen)> = work
         .par_iter()
-        .map(|(i, c, f)| {
-            Ok(panels(*i, c, f)?
+        .map(|(i, c, f, j)| {
+            Ok(panels(*i, c, f, *j)?
                 .into_iter()
                 .map(|p| (read(lib, &p), p))
                 .map(|(s, p)| (p, s))

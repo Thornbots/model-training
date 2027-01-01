@@ -14,10 +14,24 @@ import numpy as np
 N, EDGE = 28, 2
 
 
+def smear(rec, near, robot, side):
+    """How far the panel's middle moves in the picture while the shutter is open, as a share of its width."""
+    middle = {}
+    for k in (rec, *near):
+        for r in k['robots']:
+            for p in r['panels']:
+                if (r['id'], p['side']) == (robot, side) and all(p['corners_px'] or [None]):
+                    middle[k['index']] = np.mean(p['corners_px'], 0), p['box_width']
+    at, width = middle[rec['index']]
+    return max((float(np.hypot(*(at - q))) for i, (q, _) in middle.items() if i != rec['index']), default=0.0) * rec['exposure_s'] * 60 / width
+
+
 def crops(folder):
     """(where, number, colour, kind, crop) of each readable panel; the crop is BGR, a little larger than the panel."""
-    for f in sorted(Path(folder, 'record').glob('*.json')):
-        rec = json.loads(f.read_text())
+    recs = {f: json.loads(f.read_text()) for f in sorted(Path(folder, 'record').glob('*.json'))}
+    for f, rec in recs.items():
+        beside = [recs.get(f.with_name(f'{int(f.stem) + d:06d}.json')) for d in (-1, 1)]
+        beside = [k for k in beside if k and rec.get('sequence') and k['sequence'] == rec['sequence']]
         name = next(p for e in ('jpg', 'png') if (p := Path(folder, 'images', f'{f.stem}.{e}')).exists())
         img = None
         for r in rec['robots']:
@@ -30,7 +44,7 @@ def crops(folder):
                     continue
                 to = np.float32([[EDGE, EDGE], [N - EDGE, EDGE], [N - EDGE, N - EDGE], [EDGE, N - EDGE]])
                 crop = cv2.warpPerspective(img, cv2.getPerspectiveTransform(q, to), (N, N), flags=cv2.INTER_AREA)
-                yield dict(where=f'{folder}/{f.stem} robot {r["id"]} {p["side"]}', number=r['number'], colour=r['colour'], crop=crop,
+                yield dict(where=f'{folder}/{f.stem} robot {r["id"]} {p["side"]}', number=r['number'], colour=r['colour'], crop=crop, smear=smear(rec, beside, r['id'], p['side']),
                            track=(str(folder), rec.get('sequence'), r['id'], p['side']), frame=rec.get('frame'))
 
 
@@ -99,7 +113,7 @@ def main():
             red = c['colour'] == 'red'
             if hue is not None and (hue > 0) != red and ((bars if lib['sticker'] else dots)(c['crop']) > 0) != red:
                 bad.append((c['where'], f"shows {'red' if hue > 0 else 'blue'}, record says {c['colour']}"))
-            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.7 or lib['sticker'] and washed(c['crop'])):
+            if dark or best[seen] < 0.6 or seen != c['number'] and (gap < 0.08 or best[seen] < 0.7 or c['smear'] > 0.12 or lib['sticker'] and washed(c['crop'])):
                 unclear += 1
                 if dark and c['crop'].mean() < 60:
                     bad.append((c['where'], f"is dark, record says lit {c['number']}"))
