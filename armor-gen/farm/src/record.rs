@@ -189,7 +189,12 @@ fn check(rec: &Value, labels: &[Vec<f64>], before: Option<&Value>, maps: Option<
             let near = (y - 1..y + 2).flat_map(|v| (x - 1..x + 2).map(move |u| (u, v)));
             let near = near.filter(|&(u, v)| u >= 0 && v >= 0 && u < depth.wide as i64 && v < depth.high as i64);
             let seen = median(near.map(|(u, v)| depth.px[v as usize * depth.wide + u as usize] as f64).collect()) / 1000.0;
-            if (seen - mid).abs() > 0.03 {
+            // A fast head smears the depth of a slanted panel: each pixel is from another moment of the exposure.
+            let spin = Some(&rec["camera"]["spin_cam"])
+                .filter(|s| s.is_array())
+                .map_or(0.0, |s| norm(v3(s)));
+            let smear = spin * fx * rec["exposure_s"].as_f64().unwrap_or(0.0) / num(&p["box_width"]);
+            if (seen - mid).abs() > 0.03 + 0.1 * smear {
                 bad.push((
                     "panel depth".into(),
                     format!("robot {} {}: {seen:.3} m, true {mid:.3}", r["id"], p["side"].as_str().unwrap_or("")),

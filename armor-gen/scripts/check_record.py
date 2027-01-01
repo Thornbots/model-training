@@ -99,7 +99,9 @@ def check(rec, labels, before, mask, depth):
                 mid = cam @ np.array(r['T_world_robot']) @ np.r_[np.mean(p['corners_robot'], 0), 1]
                 x, y = np.mean(p['corners_px'], 0) / 2
                 seen = np.median(depth[round(y) - 1:round(y) + 2, round(x) - 1:round(x) + 2]) / 1000
-                if abs(seen - mid[2]) > 0.03:
+                # A fast head smears the depth of a slanted panel: each pixel is from another moment of the exposure.
+                smear = np.linalg.norm(rec['camera']['spin_cam'] or 0) * rec['camera']['K']['fx'] * (rec['exposure_s'] or 0) / p['box_width']
+                if abs(seen - mid[2]) > 0.03 + 0.1 * smear:
                     bad.append(('panel depth', f'robot {r["id"]} {p["side"]}: {seen:.3f} m, true {mid[2]:.3f}'))
                 GAPS.append(seen - mid[2])
     robots = sum(int(q[0]) < 8 for q in labels)
