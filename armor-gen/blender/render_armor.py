@@ -2661,8 +2661,8 @@ def sequence_view(n, pending, img_w, img_h):
                 v = Vector(b['motion']['v']) + Vector((-arm.y, arm.x, 0)) * b['motion']['w']
                 smear = max(smear, (Vector(project(here[id(p)] + v * EXPOSURE_S, img_w, img_h)) - mid).length if 0 < mid.x < img_w else 0.0)
     (l0, r0), (l1, r1) = sequence_eye(which, t - 5e-4), sequence_eye(which, t + 5e-4)
-    step = (r0.transposed() @ r1).to_quaternion()
-    rate = Vector(step.axis) * (step.angle if step.angle < math.pi else step.angle - 2 * math.pi) / 1e-3
+    step = r0.transposed() @ r1  # not as a quaternion: in 32 bits its angle is lost at this size
+    rate = Vector((step[2][1] - step[1][2], step[0][2] - step[2][0], step[1][0] - step[0][1])) / 2e-3
     smear += rate.length * EXPOSURE_S * cam.data.lens / 36 * img_w
     s.cycles.samples = max(a.samples, min(24, round(smear * 2.0)))
     labels, truth, _ = evaluate_pending(pending, img_w, img_h)
@@ -2672,8 +2672,8 @@ def sequence_view(n, pending, img_w, img_h):
 
 
 vps = SEQUENCE or max(1, a.views_per_scene)
-if SEQUENCE and a.start_index % SEQUENCE:
-    raise SystemExit(f'--start-index {a.start_index} is inside a sequence of {SEQUENCE}')
+if SEQUENCE and (a.start_index % SEQUENCE or end_index % SEQUENCE):
+    raise SystemExit(f'pictures {a.start_index} to {end_index} would cut a sequence of {SEQUENCE}')
 cur_scene_idx = -1
 instance_index = (a.start_index // vps) * 4
 scene_state = {}

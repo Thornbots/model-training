@@ -37,6 +37,14 @@ def check(rec, labels, before, mask, depth):
     """Faults of one record as (kind, text)."""
     bad = []
     used = set()
+    if before is not None and (dt := rec['time_s'] - before['time_s']) < 0.1:
+        a, b = (np.array(q['camera']['T_world_cam']) for q in (before, rec))
+        step = a[:3, :3].T @ b[:3, :3]
+        turn = np.array([step[2, 1] - step[1, 2], step[0, 2] - step[2, 0], step[1, 0] - step[0, 1]]) / 2 / dt
+        spin = np.linalg.norm(turn - np.add(before['camera']['spin_cam'], rec['camera']['spin_cam']) / 2)
+        v = np.linalg.norm((b[:3, 3] - a[:3, 3]) / dt - np.add(before['camera']['velocity_world'], rec['camera']['velocity_world']) / 2)
+        if v > 0.03 or spin > 0.1:
+            bad.append(('camera', f'{v:.3f} m/s, {spin:.3f} rad/s'))
     for r in rec['robots']:
         t, st = np.array(r['T_world_robot']), np.array(r['state14'])
         for k, p in enumerate(r['panels']):
