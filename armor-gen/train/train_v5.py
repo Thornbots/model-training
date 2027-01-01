@@ -100,8 +100,9 @@ class Smear:
         inst = labels['instances']
         if use >= self.share:
             return labels
-        if len(inst):
-            b, w = inst.bboxes, labels['img'].shape[1] if inst.normalized else 1
+        panel = labels['cls'].reshape(-1) % 1 == 0 if 'cls' in labels else np.ones(len(inst), bool)  # not the regions
+        if panel.any():
+            b, w = inst.bboxes[panel], labels['img'].shape[1] if inst.normalized else 1
             length = min(length, float((b[:, 2] if inst._bboxes.format == 'xywh' else b[:, 2] - b[:, 0]).min()) * w)
         if length >= 2:
             labels['img'] = np.ascontiguousarray(self.apply(labels['img'], length, angle * np.pi, 4 ** glow if bright < 0.5 else 1.0))
@@ -200,6 +201,87 @@ class Watched(torch.nn.Module):
         return r
 
 
+class Regions:
+    """Label lines whose class number isn't whole (11.5) are no panels: they mark lit panels nobody can read. There the
+    class loss of background anchors doesn't count, so the model learns neither "panel" nor "no panel"."""
+    PAD, MARGIN = 0.15, 4.0  # a region grows by this share of its size and this many input pixels on every side
+
+    def __init__(self):
+        self.boxes, self.image, self.free = None, None, None
+
+    def split(self, batch, size):
+        """The batch without region lines; keeps the regions in input pixels (x0, y0, x1, y1)."""
+        cls = batch['cls'].view(-1)
+        odd = cls != cls.floor()
+        b = batch['bboxes'][odd] * torch.tensor([size[1], size[0]] * 2, device=cls.device, dtype=batch['bboxes'].dtype)
+        half = b[:, 2:] * (0.5 + self.PAD) + self.MARGIN
+        self.boxes, self.image = torch.cat((b[:, :2] - half, b[:, :2] + half), 1), batch['batch_idx'].view(-1)[odd].long()
+        return dict(batch, **{k: batch[k][~odd] for k in ('cls', 'bboxes', 'batch_idx', 'keypoints')})
+
+    def find(self, pred, points, fg):
+        """Background anchors that lie in a region, or whose predicted box is centred in one."""
+        self.free = torch.zeros_like(fg)
+        box = self.boxes.to(pred.device)
+        middle = (pred[..., :2] + pred[..., 2:]) / 2
+        for i, (x0, y0, x1, y1) in zip(self.image.tolist(), box):
+            for p in (points, middle[i]):
+                self.free[i] |= (p[:, 0] > x0) & (p[:, 0] < x1) & (p[:, 1] > y0) & (p[:, 1] < y1)
+        self.free &= ~fg
+
+
+class RegionAssigner(torch.nn.Module):
+    """A label assigner that also finds the anchors that don't count."""
+
+    def __init__(self, inner, regions):
+        super().__init__()
+        self.inner, self.regions = inner, regions
+
+    def forward(self, scores, boxes, points, *args, **kw):
+        r = self.inner(scores, boxes, points, *args, **kw)
+        self.regions.find(boxes, points, r[3].bool())
+        return r
+
+
+def patch_regions(criterion):
+    """Leave regions out of the class loss of both YOLO26 heads."""
+
+    def patch(head):
+        regions, loss, bce = Regions(), head.loss, head.bce
+        head.assigner = RegionAssigner(head.assigner, regions)
+        head.loss = lambda preds, batch: loss(preds, regions.split(batch, [int(n * head.stride[0]) for n in preds['feats'][0].shape[2:]]))
+        head.bce = lambda scores, targets: bce(scores, targets).masked_fill(regions.free[..., None], 0.0)
+
+    for head in (criterion.one2many, criterion.one2one):
+        patch(head)
+
+
+def widen(boxes, least):
+    """Boxes (x0, y0, x1, y1) whose short side is at least `least` times the long one, about the same centre."""
+    side = boxes[..., 2:] - boxes[..., :2]
+    grow = ((side.amax(-1, keepdim=True) * least - side).clamp(min=0)) / 2
+    return torch.cat((boxes[..., :2] - grow, boxes[..., 2:] + grow), -1)
+
+
+def patch_thin(criterion, least):
+    """Measure corner errors of almost edge-on panels against a less thin box. The stock loss divides the squared error
+    by the box area, so a miss of 1 px costs a panel at 87 degrees about five times what it costs one seen from the
+    front, and lowers the confidence it is trained to. With `least` 0.5 nothing changes below about 75 degrees."""
+
+    def patch(head):
+        corners, pairs = head.calculate_keypoints_loss, head.assigner.pair_overlaps
+
+        def overlaps(indices, gt_bboxes, pd_bboxes, pd_kpts, gt_kpts):
+            seen = (gt_kpts[indices[:2]][..., 2] > 0).any(-1)
+            stock = pairs(indices, gt_bboxes, pd_bboxes, pd_kpts, gt_kpts)
+            return torch.where(seen, pairs(indices, widen(gt_bboxes, least), pd_bboxes, pd_kpts, gt_kpts), stock)
+
+        head.assigner.pair_overlaps = overlaps
+        head.calculate_keypoints_loss = lambda fg, idx, kpts, stride, boxes, pred: corners(fg, idx, kpts, stride, widen(boxes, least), pred)
+
+    for head in (criterion.one2many, criterion.one2one):
+        patch(head)
+
+
 def patch_class_loss(criterion, rule):
     """Route the class loss of both YOLO26 heads through `rule`."""
 
@@ -271,7 +353,7 @@ def save_mid(t, folder: Path):
     tmp.replace(new)
 
 
-def make_trainer(recipe: dict, rule=None, alarm=None, smear=None):
+def make_trainer(recipe: dict, rule=None, alarm=None, smear=None, regions=False, thin=0.0):
     class DatasetV5(YOLODataset):
         def build_transforms(self, hyp):
             transforms = super().build_transforms(hyp)
@@ -308,12 +390,17 @@ def make_trainer(recipe: dict, rule=None, alarm=None, smear=None):
                 raise RuntimeError(f'ALARM: non-finite loss or weights after epoch {epoch + 1}')
             return False
 
-    if rule:  # on the class: checkpoints pickle the model object
+    if rule or regions or thin:  # on the class: checkpoints pickle the model object
         build = PoseModel.init_criterion
 
         def init_criterion(self):
             criterion = build(self)
-            patch_class_loss(criterion, rule)
+            if thin:
+                patch_thin(criterion, thin)
+            if rule:
+                patch_class_loss(criterion, rule)
+            if regions:
+                patch_regions(criterion)
             return criterion
 
         PoseModel.init_criterion = init_criterion
@@ -343,6 +430,8 @@ def main() -> None:
                    help='class loss weight of readable panels with a bar spacing under PX')
     p.add_argument('--smear', type=float, nargs=4, metavar=('SHARE', 'LOW', 'MODE', 'HIGH'),
                    help='share of pictures with motion blur; its shortest, most likely and longest length in input pixels')
+    p.add_argument('--regions', action='store_true', help='label lines of class 11.5 mark places that do not count')
+    p.add_argument('--thin', type=float, default=0.0, help='short side of a box, as a share of the long one, that corner errors are measured against at least')
     p.add_argument('--fp32-layers', type=int, nargs='*', default=[22], help='layers kept in 32-bit under mixed precision')
     p.add_argument('--save-minutes', type=float, default=15, help='minutes between checkpoints inside an epoch')
     p.add_argument('--domain', nargs='*', default=[], metavar='KEY=VALUE', help='override any camera augmentation')
@@ -434,7 +523,7 @@ def main() -> None:
         model.add_callback(ev, fn)
     status.write(force=True, total=a.epochs, note='starting')
     try:
-        trainer = make_trainer(recipe, rule, alarm, a.smear)
+        trainer = make_trainer(recipe, rule, alarm, a.smear, a.regions, a.thin)
         if a.resume:
             model.train(resume=True, trainer=trainer, augmentations=recipe['albu']())
         else:
