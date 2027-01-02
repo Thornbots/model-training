@@ -277,6 +277,45 @@ pub struct Profile {
     /// Smallest labelled box side in pixels instead of 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_min_px: Option<f64>,
+    /// Designs from `blender/robots.py`. Puts every robot panel on one of these robots, keeps base and outpost symbols on
+    /// their towers, and writes `record/` and `mask/` beside the labels (see `blender/record.py`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub robots: Vec<String>,
+    /// With `robots`: pictures per scene that follow one another in time, with robots and camera driving and turning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u32>,
+    /// Seconds between the pictures of a sequence instead of 1/60. Over 0.1 the camera jumps between them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_s: Option<f64>,
+    /// With `robots`: share of scenes that also get `depth/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<f64>,
+    /// With `robots`: share of class 2/4 robots that wear face set `sticker_4` instead of a 2.
+    pub fours: Option<f64>,
+    /// With `sequence`: share of scenes where one robot stands as near another as their bodies allow.
+    pub close: Option<f64>,
+    /// With `sequence`: share of scenes on each real field: `arcc_2026`, `arcc_s2`. The others are halls and rooms.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, f64>,
+    /// Share of scenes whose LED panels glow in their dark part, with purer colours that dim as a panel turns away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<f64>,
+    /// With `sequence`: two robots that drive together, push each other for about a second and part. For tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch: Option<bool>,
+    /// With `sequence`: shares of clips whose head swings fast, with the camera `standing` or `driving`, and the share of
+    /// clips with a driving camera in which it starts, stops or reverses (`brisk`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera: BTreeMap<String, f64>,
+    /// With `sequence`: crowded clips, and shares of them whose first robot changes or reverses its spin in the clip (`spin`)
+    /// and whose camera looks away from it and back (`leave`; `stay`: share of those that stay away for seconds, for clips of 4 s and more). With `close`: share whose close pair drives together (`hide`).
+    /// `none`: share of every second clip without any robot, among things that look like one. `gone`: as `leave`, but for good.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weak: BTreeMap<String, f64>,
+    /// With `sequence`: clips among ordinary things (cases, shelves, cables, machines, stickers), every second one without a
+    /// robot, and the share of them whose camera stands still. Held-out clips get kinds of their own (`blender/clutter.py`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clutter: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -353,9 +392,35 @@ fn merge(into: &mut toml::Table, from: toml::Table) {
     }
 }
 
+/// `like = "other"` in a profile starts from that profile; its own keys replace the other's.
+fn copy_profiles(top: &mut toml::Table) -> Result<()> {
+    let Some(profiles) = top.get_mut("profiles").and_then(toml::Value::as_table_mut) else {
+        return Ok(());
+    };
+    let plain = profiles.clone();
+    for (name, value) in profiles.iter_mut() {
+        let own = value.as_table_mut().with_context(|| format!("profile {name} is not a table"))?;
+        let Some(like) = own.remove("like") else { continue };
+        let like = like.as_str().context("like must be a profile name")?;
+        let mut all = plain
+            .get(like)
+            .and_then(toml::Value::as_table)
+            .with_context(|| format!("profile {name}: no profile {like}"))?
+            .clone();
+        if all.contains_key("like") {
+            bail!("profile {name}: {like} has a like of its own");
+        }
+        merge(&mut all, std::mem::take(own));
+        *own = all;
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let mut cfg: Config = toml::Value::Table(read_table(path)?)
+        let mut top = read_table(path)?;
+        copy_profiles(&mut top)?;
+        let mut cfg: Config = toml::Value::Table(top)
             .try_into()
             .with_context(|| format!("parsing {}", path.display()))?;
         cfg.base_dir = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
@@ -481,6 +546,40 @@ impl Config {
                 if (last - 1.0).abs() > 1e-9 {
                     bail!("profile {}: distance_bands must end at cumulative p 1.0", s.profile);
                 }
+            }
+            let apart = p.objects || p.match_hard || p.reach.is_some();
+            if p.robots.is_empty()
+                && (p.sequence.is_some() || p.frame_s.is_some() || p.depth.is_some() || p.fours.is_some() || p.close.is_some())
+                || p.sequence == Some(0)
+                || p.sequence.is_some() && apart
+                || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
+                || [p.depth, p.fours, p.close, p.glow, p.clutter]
+                    .iter()
+                    .flatten()
+                    .any(|v| !(0.0..=1.0).contains(v))
+                || (p.close.is_some()
+                    || p.touch.is_some()
+                    || p.clutter.is_some()
+                    || !p.fields.is_empty()
+                    || !p.camera.is_empty()
+                    || !p.weak.is_empty())
+                    && p.sequence.is_none()
+                || p.camera
+                    .iter()
+                    .any(|(k, v)| !["standing", "driving", "brisk"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
+                || p.weak
+                    .iter()
+                    .any(|(k, v)| !["spin", "leave", "stay", "hide", "none", "gone"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
+                || ["standing", "driving"].iter().filter_map(|k| p.camera.get(*k)).sum::<f64>() > 1.0
+                || p.fields.values().sum::<f64>() > 1.0
+                || p.fields
+                    .iter()
+                    .any(|(k, v)| !["arcc_2026", "arcc_s2"].contains(&k.as_str()) || !(*v >= 0.0))
+            {
+                bail!(
+                    "profile {}: sequence and depth need robots, and a sequence has no objects, match_hard or reach",
+                    s.profile
+                );
             }
             let has_symbols = self.classes.iter().any(|c| c.robot == "base") && self.classes.iter().any(|c| c.robot == "outpost");
             if p.symbols.is_some_and(|v| !(0.0..=1.0).contains(&v) || !has_symbols) {

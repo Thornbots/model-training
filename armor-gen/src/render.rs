@@ -38,7 +38,12 @@ pub fn render_split(cfg: &Config, manifest: &Path, script: &Path, split: &Split,
     let blender = cfg.path(&cfg.tools.blender)?;
     let logs = out.join("render_logs");
     std::fs::create_dir_all(&logs)?;
-    let chunks = plan_chunks(split.count, r.chunk_size, r.views_per_scene, |i| complete(out, i));
+    let views = cfg
+        .profiles
+        .get(&split.profile)
+        .and_then(|p| p.sequence)
+        .unwrap_or(r.views_per_scene);
+    let chunks = plan_chunks(split.count, r.chunk_size, views, |i| complete(out, i));
     eprintln!(
         "[armor-gen] {}: {} chunk(s) to render, {} worker(s)",
         split.name,

@@ -689,3 +689,45 @@ fn symbols_are_a_share_and_need_their_classes() {
     cfg.classes.retain(|c| c.robot != "outpost");
     assert!(cfg.validate().is_err());
 }
+
+#[test]
+fn a_profile_can_start_from_another() {
+    let root = tmp("like");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("config");
+    for f in ["armor-v5-led.toml", "armor-v6-stickers.toml"] {
+        let text = std::fs::read_to_string(dir.join(f)).unwrap();
+        std::fs::write(root.join(f), regex_free_env(&text)).unwrap();
+    }
+    let load = |text: &str| {
+        let path = root.join("bots.toml");
+        std::fs::write(&path, format!("base = \"armor-v6-stickers.toml\"\n{text}")).unwrap();
+        Config::load(&path)
+    };
+    let cfg = load("[profiles.b]\nlike = \"x3_far\"\nrobots = [\"known\"]\nsequence = 16\nmotion_blur_scale = 2.0\n").unwrap();
+    let (a, b) = (&cfg.profiles["x3_far"], &cfg.profiles["b"]);
+    assert_eq!(
+        (&a.distance_bands, a.hard, a.motion_blur_p),
+        (&b.distance_bands, b.hard, b.motion_blur_p)
+    );
+    assert_eq!(
+        (b.sequence, b.motion_blur_scale, a.motion_blur_scale),
+        (Some(16), Some(2.0), Some(1.8))
+    );
+    assert!(a.robots.is_empty() && b.robots == ["known"]);
+    assert!(load("[profiles.b]\nlike = \"nothing\"\n").is_err());
+    assert!(load("[profiles.b]\nlike = \"std\"\n[profiles.c]\nlike = \"b\"\n").is_err());
+    for bad in [
+        "sequence = 16",
+        "robots = [\"known\"]\nsequence = 0",
+        "robots = [\"known\"]\ndepth = 1.5",
+        "robots = [\"known\"]\nsequence = 4\nobjects = true",
+    ] {
+        assert!(
+            load(&format!(
+                "[profiles.b]\n{bad}\n[[splits]]\nname = \"b\"\nprofile = \"b\"\ncount = 1\nseed = 1\n"
+            ))
+            .is_err(),
+            "{bad}"
+        );
+    }
+}

@@ -1,0 +1,437 @@
+# Pre-2027 panels on whole robots, for the whole-robot network. See README "Panels on whole robots".
+# "known" designs train; "new" ones, and the held-out rooms, are only for checking. Seeds 6000-6999.
+# Stills are one picture per scene. Sequences run at 60/s.
+base = "armor-v6-stickers.toml"
+
+# The same class shows a 2 or a 4. Named so that it sorts after `sticker`, the default.
+[face_sets.sticker_4]
+dir = "${ARMOR_ASSETS}/image"
+style = "printed"
+[face_sets.sticker_4.images]
+hero = "1.png"
+engineer = "4.png"
+infantry = "3.png"
+sentry = "Sentry.png"
+base = "Base_small.png"
+outpost = "Outpost.png"
+
+[render]
+face_mix = { sticker = 1.0, sticker_4 = 0.0 }
+
+[profiles.first_still]
+bright = true
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.63
+[profiles.first_seq]
+bright = true
+robots = ["known"]
+sequence = 16
+depth = 1.0
+fours = 0.63
+close = 0.35
+[profiles.seq]
+bright = true
+robots = ["known"]
+sequence = 16
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.seq_dim]
+robots = ["known"]
+sequence = 16
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.seq64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.seq64_dim]
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.mid]
+bright = true
+robots = ["known"]
+sequence = 60
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.long]
+bright = true
+robots = ["known"]
+sequence = 240
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.35
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+[profiles.still]
+bright = true
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.still_dim]
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.check_known]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.56
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.check_known_dim]
+hdri = "heldout"
+heldout = true
+robots = ["known"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.56
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.check_new]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["new"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.56
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.check_new_dim]
+hdri = "heldout"
+heldout = true
+robots = ["new"]
+sequence = 1
+frame_s = 0.5
+depth = 1.0
+fours = 0.56
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.clip_known]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 120
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+camera = { standing = 0.45, driving = 0.2, brisk = 0.33 }
+[profiles.clip_new]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["new"]
+sequence = 120
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+camera = { standing = 0.45, driving = 0.2, brisk = 0.33 }
+[profiles.film_known]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 300
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.film_new]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["new"]
+sequence = 300
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.touch]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 120
+touch = true
+depth = 1.0
+fours = 0.63
+[profiles.show]
+bright = true
+robots = ["known"]
+sequence = 1080
+depth = 1.0
+fours = 0.63
+[profiles.weak16]
+bright = true
+robots = ["known"]
+sequence = 16
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.9
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.5 }
+[profiles.weak64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
+close = 0.8
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.6, leave = 0.35 }
+[profiles.weak_long]
+bright = true
+robots = ["known"]
+sequence = 240
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.7
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.6, leave = 0.5 }
+[profiles.hide64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.3, arcc_s2 = 0.15 }
+close = 1.0
+camera = { standing = 0.03, driving = 0.05, brisk = 0.33 }
+weak = { spin = 0.4, hide = 0.8 }
+[profiles.weak64_gone]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.35, arcc_s2 = 0.15 }
+close = 0.35
+camera = { standing = 0.25, driving = 0.35, brisk = 0.33 }
+weak = { spin = 0.3, none = 0.8, gone = 0.7 }
+[profiles.tune_long]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 480
+depth = 1.0
+fields = { arcc_2026 = 0.3, arcc_s2 = 0.2 }
+close = 0.5
+camera = { standing = 0.1, driving = 0.2, brisk = 0.33 }
+weak = { spin = 0.4, leave = 1.0, stay = 1.0 }
+[profiles.clutter64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
+[profiles.clutter_check]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 60
+depth = 1.0
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
+
+[[splits]]
+name = "old_first_still"
+profile = "first_still"
+count = 100
+seed = 6001
+
+[[splits]]
+name = "old_first_seq"
+profile = "first_seq"
+count = 64
+seed = 6002
+
+[[splits]]
+name = "old_seq"
+profile = "seq"
+count = 25600
+seed = 6013
+
+[[splits]]
+name = "old_seq_dim"
+profile = "seq_dim"
+count = 6400
+seed = 6014
+
+[[splits]]
+name = "old_seq64"
+profile = "seq64"
+count = 16640
+seed = 6017
+
+[[splits]]
+name = "old_seq64_dim"
+profile = "seq64_dim"
+count = 4160
+seed = 6018
+
+[[splits]]
+name = "old_mid"
+profile = "mid"
+count = 3000
+seed = 6016
+
+[[splits]]
+name = "old_long"
+profile = "long"
+count = 15120
+seed = 6015
+
+[[splits]]
+name = "old_still"
+profile = "still"
+count = 2800
+seed = 6011
+
+[[splits]]
+name = "old_still_dim"
+profile = "still_dim"
+count = 1200
+seed = 6012
+
+[[splits]]
+name = "old_check_known"
+profile = "check_known"
+count = 350
+seed = 6101
+
+[[splits]]
+name = "old_check_known_dim"
+profile = "check_known_dim"
+count = 150
+seed = 6102
+
+[[splits]]
+name = "old_check_new"
+profile = "check_new"
+count = 350
+seed = 6103
+
+[[splits]]
+name = "old_check_new_dim"
+profile = "check_new_dim"
+count = 150
+seed = 6104
+
+[[splits]]
+name = "old_clip_known"
+profile = "clip_known"
+count = 6360
+seed = 6105
+
+[[splits]]
+name = "old_clip_new"
+profile = "clip_new"
+count = 6360
+seed = 6106
+
+[[splits]]
+name = "old_film_known"
+profile = "film_known"
+count = 6000
+seed = 6107
+
+[[splits]]
+name = "old_film_new"
+profile = "film_new"
+count = 6000
+seed = 6108
+
+[[splits]]
+name = "old_touch"
+profile = "touch"
+count = 480
+seed = 6109
+
+[[splits]]
+name = "old_show"
+profile = "show"
+count = 1080
+seed = 6900
+
+[[splits]]
+name = "old_weak16"
+profile = "weak16"
+count = 12800
+seed = 6026
+
+[[splits]]
+name = "old_weak64"
+profile = "weak64"
+count = 25600
+seed = 6027
+
+[[splits]]
+name = "old_weak_long"
+profile = "weak_long"
+count = 9600
+seed = 6028
+
+[[splits]]
+name = "old_hide64"
+profile = "hide64"
+count = 25600
+seed = 6029
+
+[[splits]]
+name = "old_weak64_gone"
+profile = "weak64_gone"
+count = 25600
+seed = 6030
+
+[[splits]]
+name = "old_tune_long"
+profile = "tune_long"
+count = 11520
+seed = 6031
+
+[[splits]]
+name = "old_clutter64"
+profile = "clutter64"
+count = 25600
+seed = 6032
+
+[[splits]]
+name = "old_clutter_check"
+profile = "clutter_check"
+count = 600
+seed = 6110

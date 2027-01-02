@@ -25,16 +25,22 @@ def motion_kernel(k: int, angle_deg: float) -> np.ndarray:
 
 def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] = (0.90, 1.12), green_max: float = 0.0,
             gain_range: tuple[float, float] = (0.86, 1.14)) -> None:
-    rng = np.random.default_rng(seed * 100000 + int(path.stem))
+    rng = noise_rng = np.random.default_rng(seed * 100000 + int(path.stem))
     image = cv2.imread(str(path))
     if image is None:
         raise FileNotFoundError(path)
     image = image.astype(np.float32)
     h, w = image.shape[:2]
     extra = {}  # set by the match-hard profile: noise gain, contrast and haze
+    robots = False  # whole-robot pictures: the render holds the true motion blur, and thin far panels need a fine JPEG
     sidecar = path.parent.parent / 'truth' / f'{path.stem}.json'
     if sidecar.exists():
-        extra = json.loads(sidecar.read_text()).get('match_hard', {}).get('sensor') or {}
+        truth = json.loads(sidecar.read_text())
+        extra = truth.get('match_hard', {}).get('sensor') or {}
+        robots = 'sequence' in truth or 'views' in truth
+        if 'sequence' in truth:  # one look for all its frames; only the noise is new in each
+            rng = np.random.default_rng([seed, truth['sequence']['scene']])
+            noise_rng = np.random.default_rng(seed * 100000 + int(path.stem))
     cy, cx = h / 2.0, w / 2.0
     yg, xg = np.ogrid[:h, :w]
     vignette = np.clip((((xg - cx) / cx) ** 2 + ((yg - cy) / cy) ** 2) / 2.0, 0.0, 1.0).astype(np.float32)
@@ -43,7 +49,7 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
     roll = rng.random()
     if roll < blur_p * 14 / 24:
         image = cv2.GaussianBlur(image, (3, 3), float(rng.uniform(0.35, 0.85)))
-    elif roll < blur_p:
+    elif roll < blur_p and not robots:
         image = cv2.filter2D(image, -1, motion_kernel(int(rng.choice((3, 5))), float(rng.uniform(0.0, 180.0))))
 
     if rng.random() < 0.20:
@@ -67,13 +73,16 @@ def process(path: Path, seed: int, blur_p: float, wb_range: tuple[float, float] 
         read_sig = float(rng.uniform(1.4, 4.2)) * extra.get('noise', 1.0)
         shot = float(rng.uniform(0.03, 0.09))
         sigma = np.sqrt(read_sig ** 2 + shot * np.clip(image, 0.0, 255.0))
-        image = image + rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma
-        chroma = rng.normal(0.0, float(rng.uniform(1.2, 3.2)), (max(1, h // 2), max(1, w // 2), 3)).astype(np.float32)
+        image = image + noise_rng.normal(0.0, 1.0, image.shape).astype(np.float32) * sigma
+        chroma = noise_rng.normal(0.0, float(rng.uniform(1.2, 3.2)), (max(1, h // 2), max(1, w // 2), 3)).astype(np.float32)
         image = image + cv2.resize(chroma, (w, h), interpolation=cv2.INTER_LINEAR)
 
     q = int(rng.integers(52, 93))
-    if not cv2.imwrite(str(path), np.clip(image, 0.0, 255.0).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, q]):
+    how = [cv2.IMWRITE_JPEG_QUALITY, 95, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444] if robots else [cv2.IMWRITE_JPEG_QUALITY, q]
+    if not cv2.imwrite(str(path.with_suffix('.jpg')), np.clip(image, 0.0, 255.0).astype(np.uint8), how):
         raise OSError(path)
+    if path.suffix == '.png':
+        path.unlink()
 
 
 def _job(args):
@@ -91,7 +100,7 @@ def main() -> None:
     p.add_argument('--workers', type=int, default=os.cpu_count() or 4)
     a = p.parse_args()
     cv2.setNumThreads(1)
-    paths = sorted((a.dataset / 'images').glob('*.jpg'))
+    paths = sorted(q for q in (a.dataset / 'images').iterdir() if q.suffix in ('.jpg', '.png'))
     with ProcessPoolExecutor(max_workers=a.workers) as pool:
         list(pool.map(_job, [(pt, a.seed, a.blur_p, tuple(a.wb), a.green_max, tuple(a.gain)) for pt in paths], chunksize=32))
     print(f'[sensor_noise] {a.dataset.name}: {len(paths)} images')
