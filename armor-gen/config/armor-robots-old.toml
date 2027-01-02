@@ -251,6 +251,22 @@ fields = { arcc_2026 = 0.3, arcc_s2 = 0.2 }
 close = 0.5
 camera = { standing = 0.1, driving = 0.2, brisk = 0.33 }
 weak = { spin = 0.4, leave = 1.0, stay = 1.0 }
+[profiles.clutter64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
+[profiles.clutter_check]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 60
+depth = 1.0
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
 
 [[splits]]
 name = "old_first_still"
@@ -407,3 +423,15 @@ name = "old_tune_long"
 profile = "tune_long"
 count = 11520
 seed = 6031
+
+[[splits]]
+name = "old_clutter64"
+profile = "clutter64"
+count = 25600
+seed = 6032
+
+[[splits]]
+name = "old_clutter_check"
+profile = "clutter_check"
+count = 600
+seed = 6110

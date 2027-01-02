@@ -134,6 +134,9 @@ never trained on.
   spin in the clip, and whose camera looks away from it until it is out of view and comes back; `stay = 1.0` lets it stay away for seconds. `hide = 0.8` lets the robot that `close` puts beside
   another drive along with it, so that it stays half hidden.
   `none = 0.8`: of every second clip four in five have no robot, only things that look like one. `gone = 0.7`: the camera looks away for good.
+- `clutter = 0.3` (profile): clips among ordinary things, from cases, shelves and cables on the floor to hanging lamps and pipes; every
+  second one has no robot, and in this share of them the camera stands still. `blender/clutter.py` makes the machines and furniture;
+  `heldout` profiles get kinds that training never shows. The record's `clutter` lists what stands where.
 - `fields = { arcc_2026 = 0.4 }` (profile): share of scenes on a real field, standing in a hall. `blender/fields.py` finds the free
   floor and sight lines from the mesh; robots drive up to 4 m/s there and steer around walls in clips over 1.5 s. The record's `place`
   names the field, `hall` or `room`, and `T_world_field` its pose. `arcc_s2` comes with the sim assets. `arcc_2026` is not in this

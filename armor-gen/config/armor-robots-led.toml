@@ -233,6 +233,24 @@ glow = 0.5
 close = 0.5
 camera = { standing = 0.1, driving = 0.2, brisk = 0.33 }
 weak = { spin = 0.4, leave = 1.0, stay = 1.0 }
+[profiles.clutter64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+glow = 0.5
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
+[profiles.clutter_check]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 60
+depth = 1.0
+glow = 0.5
+camera = { standing = 0.2, driving = 0.2, brisk = 0.33 }
+clutter = 0.3
 
 [[splits]]
 name = "led_first_still"
@@ -389,3 +407,15 @@ name = "led_tune_long"
 profile = "tune_long"
 count = 11520
 seed = 6081
+
+[[splits]]
+name = "led_clutter64"
+profile = "clutter64"
+count = 25600
+seed = 6082
+
+[[splits]]
+name = "led_clutter_check"
+profile = "clutter_check"
+count = 600
+seed = 6160

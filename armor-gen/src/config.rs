@@ -303,6 +303,10 @@ pub struct Profile {
     /// `none`: share of every second clip without any robot, among things that look like one. `gone`: as `leave`, but for good.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub weak: BTreeMap<String, f64>,
+    /// With `sequence`: clips among ordinary things (cases, shelves, cables, machines, stickers), every second one without a
+    /// robot, and the share of them whose camera stands still. Held-out clips get kinds of their own (`blender/clutter.py`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clutter: Option<f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -540,11 +544,16 @@ impl Config {
                 || p.sequence == Some(0)
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
-                || [p.depth, p.fours, p.close, p.glow]
+                || [p.depth, p.fours, p.close, p.glow, p.clutter]
                     .iter()
                     .flatten()
                     .any(|v| !(0.0..=1.0).contains(v))
-                || (p.close.is_some() || p.touch.is_some() || !p.fields.is_empty() || !p.camera.is_empty() || !p.weak.is_empty())
+                || (p.close.is_some()
+                    || p.touch.is_some()
+                    || p.clutter.is_some()
+                    || !p.fields.is_empty()
+                    || !p.camera.is_empty()
+                    || !p.weak.is_empty())
                     && p.sequence.is_none()
                 || p.camera
                     .iter()

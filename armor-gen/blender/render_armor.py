@@ -19,6 +19,7 @@ from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import clutter
 import fields
 import motion
 import record
@@ -82,6 +83,7 @@ MB_P = PROFILE.get('motion_blur_p', 0.22)
 FOURS, CLOSE = PROFILE.get('fours') or 0.0, PROFILE.get('close') or 0.0
 GLOW = PROFILE.get('glow') or 0.0  # share of scenes whose LED panels glow in their dark part, see glow_look()
 CAMERA = PROFILE.get('camera') or {}  # shares of clips with a fast head, `standing` or `driving`, and of driving ones that are `brisk`
+CLUTTER = PROFILE.get('clutter')  # clips among ordinary things, every second one without a robot; this share with a camera that stands still
 WEAK = PROFILE.get('weak') or {}  # crowded clips; shares whose first robot changes its `spin`, and whose camera looks away and back (`leave`)
 MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
@@ -1065,6 +1067,8 @@ def scene_record(pending, truth, img_w, img_h, hfov):
     out['place'] = PLACE or ('room' if scene_state['scene_type'] == 2 else 'hall')
     if LED and GLOW:
         out['led_look'] = 'glow' if glowing() else 'clean'
+    if CLUTTER is not None:
+        out['clutter'] = seq['clutter']
     if PLACE:
         out['T_world_field'] = record.rows(record.rigid(field_objs[PLACE][0].matrix_world))
     out['structures'] = [dict(name=k_, panels=v) for k_, v in towers.items()]
@@ -1885,7 +1889,7 @@ def labelled_at(pos, truth):
 # Plain coloured venue objects (bins, buckets, crates, cloths, labelled equipment cases) on floors,
 # shelves, tables and stacks. No numbers, no glowing outlines, never labelled. Own random streams.
 objs = dict(items=[], stations=[], robots=[], panels=[])
-if OBJECTS:
+if OBJECTS or CLUTTER is not None:
     rng_p = random.Random(f'{a.seed}-palette')
     OBJ_FAMILIES = {'red': (0.60, 0.02, 0.02), 'pink-red': (0.80, 0.03, 0.13), 'blue': (0.02, 0.10, 0.55), 'teal': (0.01, 0.26, 0.30), 'cyan': (0.02, 0.55, 0.65)}
     obj_mats = {k: [material(f'obj-{k}-{i}', tuple(min(0.9, max(0.005, v * rng_p.uniform(0.7, 1.3))) for v in c), roughness=rng_p.uniform(0.3, 0.9), specular=rng_p.uniform(0.2, 0.6))
@@ -2162,6 +2166,112 @@ def station(rng, kind):
         w, d = rng.uniform(0.9, 1.8), 0.5
         fill_row(rng, root, w, d, 0.0, 0.5, 0.9)
     return root, w, d
+
+
+def rods(name, parts, mats, parent):
+    """One mesh from many round bars between two points: parts = [(from, to, radius, material index)]."""
+    verts, faces, index, smooth = [], [], [], []
+    for p, q, r, m in parts:
+        p, q, n = Vector(p), Vector(q), 32 if r > 0.05 else 10
+        turn = (q - p).to_track_quat('Z', 'Y').to_matrix()
+        ring = [turn @ Vector((r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n), 0)) for i in range(n)]
+        k = len(verts)
+        verts += [end + v for end in (p, q, p, q) for v in ring]  # the ends have corners of their own, so that only the side is smooth
+        faces += [(k + i, k + (i + 1) % n, k + n + (i + 1) % n, k + n + i) for i in range(n)] + [tuple(range(k + 3 * n - 1, k + 2 * n - 1, -1)), tuple(range(k + 3 * n, k + 4 * n))]
+        index += [m] * (n + 2)
+        smooth += [True] * n + [False] * 2
+    o = raw_mesh(name, verts, faces, mats, index, parent)
+    o.data.polygons.foreach_set('use_smooth', smooth)
+    return o
+
+
+def clutter_thing(rng, t, kind):
+    """A thing from clutter.py with stickers and labels on its front."""
+    root, roles = empty(f'clutter-{kind}'), list(t.tones)
+    mats = [material(f'clutter-{role}', c, roughness=rough, metallic=metal) for role, (c, rough, metal) in t.tones.items()]
+    if t.boxes:
+        boxes(f'clutter-{kind}', [(c, size, roles.index(role)) for c, size, role in t.boxes], mats, root)
+    if t.rods:
+        rods(f'clutter-{kind}-rods', [(p, q, r, roles.index(role)) for p, q, r, role in t.rods], mats, root)
+    for y, x0, x1, z0, z1 in t.faces:
+        taken = []
+        for _ in range(rng.choice((0, 1, 1, 2, 3))):
+            size = min(math.exp(rng.uniform(math.log(0.04), math.log(0.22))), 0.9 * (x1 - x0), 0.9 * (z1 - z0))
+            x, z = rng.uniform(x0 + size / 2, x1 - size / 2), rng.uniform(z0 + size / 2, z1 - size / 2)
+            if any(abs(x - p) < (size + k) * 0.6 and abs(z - q) < (size + k) * 0.6 for p, q, k in taken):
+                continue
+            taken.append((x, z, size))
+            form, mat = rng.choice(('round', 'round', 'square', 'card', 'text')), obj_colour(rng, 0.75)[1]
+            if form == 'round':
+                cylinder('clutter-sticker', (x, y - 0.0015, z), size / 2, 0.003, mat, root, rotation=(math.pi / 2, 0, 0))
+                if rng.random() < 0.5:
+                    cylinder('clutter-sticker-in', (x, y - 0.003, z), size * rng.uniform(0.15, 0.4), 0.003, rng.choice((card_mat, ink_mat, obj_colour(rng)[1])), root, rotation=(math.pi / 2, 0, 0))
+            elif form == 'square':
+                boxes('clutter-sticker', [((x, y - 0.0015, z), (size, 0.003, size * rng.uniform(0.4, 1.0)), 0)], [mat], root)
+            else:
+                if form == 'card':
+                    boxes('clutter-card', [((x, y - 0.001, z), (size, 0.002, size * 0.6), 0)], [card_mat], root)
+                text_on(rng, root, x, y - 0.0025, z, size * 0.22, ink_mat if form == 'card' else rng.choice((card_mat, ink_mat)))
+    return root
+
+
+def add_clutter(rng, eye, inside, fixed, movers, first):
+    """Ordinary things around and between the robots, mostly in front of the camera; adds them to `fixed`. None stands between the camera and
+    the track `first`. Returns what stands where, for the record."""
+    objs.update(items=[], stations=[], robots=[], panels=[])
+    out, own = [], clutter.KINDS['check' if a.heldout else 'train']
+
+    def free(x, y, radius):
+        if not inside(x, y, radius * 0.8) or apart((x, y), eye) < radius + 0.95 or any(apart((x, y), f) < radius + f[2] + 0.03 for f in fixed):
+            return False
+        if any(apart((x, y), p) < radius + 0.50 for m in movers for p in m):
+            return False
+        for p in first[::max(1, len(first) // 4)]:
+            way = (p[0] - eye[0], p[1] - eye[1])
+            along = ((x - eye[0]) * way[0] + (y - eye[1]) * way[1]) / (way[0] ** 2 + way[1] ** 2)
+            if 0 < along < 1 and apart((x, y), (eye[0] + along * way[0], eye[1] + along * way[1])) < radius + 0.25:
+                return False
+        return True
+
+    for _ in range(rng.randint(7, 18)):
+        kind = rng.choice(own) if rng.random() < 0.5 else rng.choice(('shelf', 'table', 'cases', 'cases', 'cases', 'floor', 'marks', 'marks', 'screen', 'hanging', 'hanging'))
+        if kind in own or kind == 'hanging':
+            t = clutter.thing(rng, kind)
+            root, (w, d, _) = clutter_thing(rng, t, kind), t.size()
+        elif kind in ('marks', 'screen'):
+            root = empty(f'clutter-{kind}')
+            w, d = marks(rng, root) if kind == 'marks' else sign(rng, root, kind), 0.4
+        else:
+            root, w, d = station(rng, kind)
+        radius = math.hypot(w, d) / 2
+        for _ in range(40):
+            bearing = math.pi / 2 + (rng.uniform(-0.65, 0.65) if rng.random() < 0.75 else rng.uniform(-math.pi, math.pi))
+            far = rng.uniform(1.0 + radius, 8.0)
+            x, y = eye[0] + far * math.cos(bearing), eye[1] + far * math.sin(bearing)
+            if free(x, y, radius) if kind != 'hanging' else inside(x, y, 0.3) and far > 1.5:
+                root.location, root.rotation_euler = (x, y, 0), (0, 0, bearing - math.pi / 2 + (rng.gauss(0, 0.5) if rng.random() < 0.8 else rng.uniform(-math.pi, math.pi)))
+                if kind != 'hanging':
+                    fixed.append((x, y, radius))
+                out.append(dict(kind=kind, x=round(x, 3), y=round(y, 3), width=round(w, 3)))
+                break
+        else:
+            for o in [*root.children_recursive, root]:
+                bpy.data.objects.remove(o, do_unlink=True)
+    for _ in range(rng.randint(0, 5)):
+        r, points = clutter.cable(rng)
+        curve = bpy.data.curves.new('clutter-cable', 'CURVE')
+        curve.dimensions, curve.bevel_depth, curve.bevel_resolution = '3D', r, 2
+        line = curve.splines.new('NURBS')
+        line.points.add(len(points) - 1)
+        line.points.foreach_set('co', [v for p in points for v in (*p, 1.0)])
+        line.order_u, line.use_endpoint_u = 3, True
+        curve.materials.append(material('clutter-cable', clutter.tone(rng, 0.5), roughness=rng.uniform(0.3, 0.7)))
+        far, bearing = rng.uniform(1.2, 6.0), math.pi / 2 + rng.uniform(-0.6, 0.6)
+        o = bpy.data.objects.new('clutter-cable', curve)
+        bpy.context.collection.objects.link(o)
+        o.location, o.rotation_euler, o['dynamic'] = (eye[0] + far * math.cos(bearing), eye[1] + far * math.sin(bearing), 0), (0, 0, rng.uniform(-math.pi, math.pi)), True
+    objs.update(items=[], stations=[])
+    return out
 
 
 def glow_text(rng, parent, x, z, size, mat, chars, n, y):
@@ -2638,6 +2748,11 @@ def sequence_scene(rng, room):
     lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
     if 'none' in WEAK and cur_scene_idx % 2 == 0 and random.Random(f'{a.seed}-{cur_scene_idx}-none').random() < WEAK['none']:
         lits = []
+    # Of every two clips one has no robot; which one is drawn, so that it does not go with a number or a distance.
+    if CLUTTER is not None and (cur_scene_idx % 2 == 0) == (random.Random(f'{a.seed}-{cur_scene_idx // 2}-empty').random() < 0.5):
+        lits = []
+    elif CLUTTER is not None and not any(lits):
+        lits = [True]
     # Clips take turns: every 32 in a row have each number with each distance once. The long held-out ones are drawn freely.
     lap = None if jump or a.heldout and SEQUENCE > 120 else cur_scene_idx
     near = seq_distance(rng)
@@ -2774,6 +2889,10 @@ def sequence_scene(rng, room):
     if CLOSE and not jump and not twins:
         stand_close(eye, lambda q: inside(*q, 0.45) and apart(q, eye) > clearance and all(apart(q, f) > f[2] + 0.48 for f in fixed), times)
 
+    own = random.Random(f'{a.seed}-{cur_scene_idx}-clutter')
+    seq['clutter'] = add_clutter(own, eye, inside, fixed, movers, movers[0] if movers else []) if CLUTTER is not None else None
+    stands = CLUTTER is not None and own.random() < CLUTTER
+
     # Camera: height, lens and mount angle stay. In 60% it drives and follows a robot, sweeps or looks away and back.
     live = [q for q in seq['bots'] if q['bot']['lit']] or seq['bots']
     clear = lambda q, k: all(apart(q, f) > f[2] + 0.3 for f in fixed) and all(apart(q, m[k]) > clearance for m in movers)
@@ -2809,7 +2928,7 @@ def sequence_scene(rng, room):
             return path
         return motion.Path(*eye, 0.0, still, motion.Blend([0.0], [(0.0,)]))
 
-    moving, seq['eye'], seq['looks'] = rng.random() < 0.60, [], []
+    moving, seq['eye'], seq['looks'] = rng.random() < 0.60 and not stands, [], []
     for n in range(SEQUENCE if jump else 1):
         target = rng.choice(seq['bots']) if seq['bots'] and (jump or rng.random() < 0.3) else live[0] if live else None
         seq['eye'].append(viewpoint(rng, n * FRAME_S, target) if jump else camera(rng, moving))
@@ -2822,7 +2941,7 @@ def sequence_scene(rng, room):
             sway=[(rng.uniform(0.0, 0.012) * (moving or jump), rng.uniform(1.0, 6.0), rng.uniform(0, 6.3)) for _ in range(3)],
             z=rng.uniform(0.20, 0.70), roll=math.radians(rng.uniform(-12, 12) if rng.random() < 0.06 else rng.gauss(0, 1.7)),
             pitch=rng.uniform(-0.16, 0.16) if rng.random() < 0.3 else 0.0))
-    if CAMERA and not jump:  # own random stream: robots, and the clips that are not picked, stay as they were
+    if CAMERA and not jump and not stands:  # own random stream: robots, and the clips that are not picked, stay as they were
         own, look = random.Random(f'{a.seed}-{cur_scene_idx}-camera'), seq['looks'][0]
         pick, driving = own.random(), CAMERA.get('driving', 0.0)
         head = 'driving' if pick < driving else 'standing' if pick < driving + CAMERA.get('standing', 0.0) else None
