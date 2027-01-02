@@ -76,6 +76,20 @@ class Motion(unittest.TestCase):
             self.assertLess(min(angles[away:]), 0.05)
             self.assertGreater(min(angles), -1e-6)
 
+    def test_head_stays_away(self):
+        for seed in range(200):
+            rng = random.Random(seed)
+            length, side = rng.choice((4.0, 8.0)), rng.choice((-1, 1))
+            turn = motion.stay_rates(rng, length, side)
+            seen = [turn.at(length * i / 800) for i in range(801)]
+            angles = [side * q[0][0] for q in seen]
+            self.assertLessEqual(max(abs(q[2][0]) for q in seen), 40.0 + 1e-6)
+            self.assertLessEqual(max(abs(q[1][0]) for q in seen), 6.0 + 1e-9)
+            self.assertAlmostEqual(angles[0], 0.0)
+            self.assertAlmostEqual(angles[-1], 0.0)
+            self.assertGreater(min(angles), -1e-6)
+            self.assertGreater(sum(angle > 1.0 for angle in angles) / 801, 0.25)
+
     def test_head_leaves_for_good(self):
         for seed in range(200):
             rng = random.Random(seed)

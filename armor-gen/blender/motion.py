@@ -172,6 +172,20 @@ def away_rates(rng, length, side):
     return Blend(times, rates)
 
 
+def stay_rates(rng, length, side):
+    """As `away_rates`, but once, and the head stays away for a quarter to half of the clip."""
+    far, limit = rng.uniform(1.1, 1.8), rng.uniform(20.0, 40.0)
+    rate = min(rng.uniform(2.5, 6.0), 0.99 * math.sqrt(far * limit / 1.5))
+    ease = 1.5 * rate / limit
+    swing, away = far / rate + ease, rng.uniform(0.25, 0.43) * length
+    start = rng.uniform(0.2, 0.8) * (length - away - 2 * swing)
+    times, rates = [], []
+    for t, turn in ((start, side * rate), (start + swing + away, -side * rate)):
+        times += [t, t + ease, t + swing - ease, t + swing]
+        rates += [(0.0,), (turn,), (turn,), (0.0,)]
+    return Blend(times, rates)
+
+
 def gone_rates(rng, length, side):
     """Turn rates of a head that looks at its aim, turns away to `side` and never comes back."""
     far, limit = rng.uniform(1.1, 2.2), rng.uniform(15.0, 40.0)

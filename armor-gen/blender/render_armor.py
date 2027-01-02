@@ -2836,7 +2836,8 @@ def sequence_scene(rng, room):
     own = random.Random(f'{a.seed}-{cur_scene_idx}-leave')
     if WEAK and live and not jump and own.random() < WEAK.get('leave', 0.0):
         look = seq['looks'][0]
-        look.update(mode='catch', target=live[0], first=0.0, turn=motion.away_rates(own, length, math.copysign(1.0, look['off'][0])))
+        away = motion.stay_rates if 'stay' in WEAK and own.random() < WEAK['stay'] else motion.away_rates
+        look.update(mode='catch', target=live[0], first=0.0, turn=away(own, length, math.copysign(1.0, look['off'][0])))
     own = random.Random(f'{a.seed}-{cur_scene_idx}-gone')
     if 'gone' in WEAK and not live:
         seq['looks'][0]['face'] += own.uniform(-0.7, 0.7)

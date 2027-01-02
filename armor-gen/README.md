@@ -131,7 +131,7 @@ never trained on.
   camera stands or drives, and the share of clips with a driving camera in which it starts, stops or reverses at up to 3 m/s^2.
   The head swings past a robot, or onto it, follows it, looks away and comes back. Ordinary clips add some fast turns of their own.
 - `weak = { spin = 0.6, leave = 0.35 }` (profile): clips with more robots, and shares of them whose first robot changes or reverses its
-  spin in the clip, and whose camera looks away from it until it is out of view and comes back. `hide = 0.8` lets the robot that `close` puts beside
+  spin in the clip, and whose camera looks away from it until it is out of view and comes back; `stay = 1.0` lets it stay away for seconds. `hide = 0.8` lets the robot that `close` puts beside
   another drive along with it, so that it stays half hidden.
   `none = 0.8`: of every second clip four in five have no robot, only things that look like one. `gone = 0.7`: the camera looks away for good.
 - `fields = { arcc_2026 = 0.4 }` (profile): share of scenes on a real field, standing in a hall. `blender/fields.py` finds the free

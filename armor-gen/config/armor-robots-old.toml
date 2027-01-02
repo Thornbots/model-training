@@ -240,6 +240,17 @@ fields = { arcc_2026 = 0.35, arcc_s2 = 0.15 }
 close = 0.35
 camera = { standing = 0.25, driving = 0.35, brisk = 0.33 }
 weak = { spin = 0.3, none = 0.8, gone = 0.7 }
+[profiles.tune_long]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 480
+depth = 1.0
+fields = { arcc_2026 = 0.3, arcc_s2 = 0.2 }
+close = 0.5
+camera = { standing = 0.1, driving = 0.2, brisk = 0.33 }
+weak = { spin = 0.4, leave = 1.0, stay = 1.0 }
 
 [[splits]]
 name = "old_first_still"
@@ -328,13 +339,13 @@ seed = 6104
 [[splits]]
 name = "old_clip_known"
 profile = "clip_known"
-count = 5160
+count = 6360
 seed = 6105
 
 [[splits]]
 name = "old_clip_new"
 profile = "clip_new"
-count = 5160
+count = 6360
 seed = 6106
 
 [[splits]]
@@ -390,3 +401,9 @@ name = "old_weak64_gone"
 profile = "weak64_gone"
 count = 25600
 seed = 6030
+
+[[splits]]
+name = "old_tune_long"
+profile = "tune_long"
+count = 11520
+seed = 6031
