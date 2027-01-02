@@ -259,13 +259,13 @@ seed = 6154
 [[splits]]
 name = "led_clip_known"
 profile = "clip_known"
-count = 3960
+count = 5160
 seed = 6155
 
 [[splits]]
 name = "led_clip_new"
 profile = "clip_new"
-count = 3960
+count = 5160
 seed = 6156
 
 [[splits]]
