@@ -1,0 +1,12 @@
+[package]
+name = "net"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[dependencies]
+tch.workspace = true
+torch-sys = "=0.24.0"
+
+[build-dependencies]
+cc = "1"

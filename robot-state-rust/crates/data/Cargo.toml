@@ -1,0 +1,11 @@
+[package]
+name = "data"
+version = "0.1.0"
+edition = "2021"
+description = "Clips of pictures, depth, poses and true robot states for v1.2's training, as the Python loader makes them"
+
+[dependencies]
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
