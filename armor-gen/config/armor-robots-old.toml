@@ -220,6 +220,16 @@ fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
 close = 0.7
 camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
 weak = { spin = 0.6, leave = 0.5 }
+[profiles.hide64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.3, arcc_s2 = 0.15 }
+close = 1.0
+camera = { standing = 0.03, driving = 0.05, brisk = 0.33 }
+weak = { spin = 0.4, hide = 0.8 }
 
 [[splits]]
 name = "old_first_still"
@@ -358,3 +368,9 @@ name = "old_weak_long"
 profile = "weak_long"
 count = 9600
 seed = 6028
+
+[[splits]]
+name = "old_hide64"
+profile = "hide64"
+count = 25600
+seed = 6029

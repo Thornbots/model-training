@@ -2605,9 +2605,12 @@ def stand_close(eye, free, times):
         return
     first, other = flat[0], rng.choice(flat[1:])
     fine = [i / 120 for i in range(int(seq['length'] * 120) + 1)]
+    before, along = (other['path'].drive, other['path'].d0), 'hide' in WEAK and rng.random() < WEAK['hide']
+    if along:  # it keeps its place behind the first one instead of passing it
+        other['path'].drive, other['path'].d0 = first['path'].drive, first['path'].d0
     (x, y), here, old = (first['path'].at(seq['length'] / 2)[k] for k in 'xy'), other['path'].at(seq['length'] / 2), other['path'].start
     for _ in range(30):
-        way = math.atan2(y - eye[1], x - eye[0]) + (rng.gauss(0, 0.7) if rng.random() < 0.8 else rng.uniform(-math.pi, math.pi))
+        way = math.atan2(y - eye[1], x - eye[0]) + (rng.gauss(0, 0.5 if along else 0.7) if rng.random() < 0.8 else rng.uniform(-math.pi, math.pi))
         for d in (0.50 + 0.02 * i for i in range(36)):
             other['path'].start = (old[0] + x + d * math.cos(way) - here['x'], old[1] + y + d * math.sin(way) - here['y'])
             if bodies_apart(first, other, fine) > 0.03:
@@ -2617,8 +2620,11 @@ def stand_close(eye, free, times):
         track = [(q['x'], q['y']) for q in map(other['path'].at, times)]
         if all(map(free, track)) and all(apart(p, q) > 0.85 for r in flat if r not in (first, other) for p, q in zip(track, r['track'])):
             other['track'][:] = track  # the same list the camera keeps clear of
+            if along:
+                other['rolls'] = robot_wheels(other['bot'], other['path'], seq['length'])
+                other['drive'] = first['drive']
             return
-    other['path'].start = old
+    other['path'].start, (other['path'].drive, other['path'].d0) = old, before
 
 
 def sequence_scene(rng, room):
