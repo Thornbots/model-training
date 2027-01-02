@@ -300,6 +300,7 @@ pub struct Profile {
     pub camera: BTreeMap<String, f64>,
     /// With `sequence`: crowded clips, and shares of them whose first robot changes or reverses its spin in the clip (`spin`)
     /// and whose camera looks away from it and back (`leave`). With `close`: share whose close pair drives together (`hide`).
+    /// `none`: share of every second clip without any robot, among things that look like one. `gone`: as `leave`, but for good.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub weak: BTreeMap<String, f64>,
     /// Objects views with 7 to 36% of the frame at full white.
@@ -550,7 +551,7 @@ impl Config {
                     .any(|(k, v)| !["standing", "driving", "brisk"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
                 || p.weak
                     .iter()
-                    .any(|(k, v)| !["spin", "leave", "hide"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
+                    .any(|(k, v)| !["spin", "leave", "hide", "none", "gone"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
                 || ["standing", "driving"].iter().filter_map(|k| p.camera.get(*k)).sum::<f64>() > 1.0
                 || p.fields.values().sum::<f64>() > 1.0
                 || p.fields

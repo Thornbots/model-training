@@ -2636,6 +2636,8 @@ def sequence_scene(rng, room):
     fixed, movers, pending = [], [], []  # (x, y, radius); lists of positions over `times`
     eye = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5))
     lits = sorted((rng.random() > 0.10 for _ in range(rng.choices((0, 1, 2, 3, 4, 5), SEQ_ROBOTS if jump else (1, *SEQ_ROBOTS[1:]))[0])), reverse=True)
+    if 'none' in WEAK and cur_scene_idx % 2 == 0 and random.Random(f'{a.seed}-{cur_scene_idx}-none').random() < WEAK['none']:
+        lits = []
     # Clips take turns: every 32 in a row have each number with each distance once. The long held-out ones are drawn freely.
     lap = None if jump or a.heldout and SEQUENCE > 120 else cur_scene_idx
     near = seq_distance(rng)
@@ -2681,12 +2683,12 @@ def sequence_scene(rng, room):
                 break
 
     # Things that are no robots: boxes, cloths and cases in team colours, and posts with one glowing strip.
-    if rng.random() < 0.45 and not PLACE:
+    if rng.random() < (0.9 if 'none' in WEAK else 0.45) and not PLACE:
         places = [Vector((x, y, 0)) for x, y, _ in fixed] + [Vector((*eye, 0))]
         known = len(places)
         add_decoys(rng, Vector((eye[0] + rng.uniform(-1, 1), eye[1] + rng.uniform(2.5, 5.0), 0)), places)
         fixed += [(q.x, q.y, 0.40) for q in places[known:]]
-    for _ in range(rng.choice((0, 0, 1, 2, 3))):
+    for _ in range(rng.choice((1, 2, 3, 4) if 'none' in WEAK else (0, 0, 1, 2, 3))):
         d, side = rng.uniform(max(1.5, beyond), 8.0), rng.uniform(-0.6, 0.6)
         x, y, h, w = eye[0] + d * side, eye[1] + d, rng.uniform(0.15, 0.5), rng.uniform(0.16, 0.38)
         if inside(x, y, 0.0) and all(apart((x, y), q) > q[2] + 0.35 for q in fixed):
@@ -2835,6 +2837,12 @@ def sequence_scene(rng, room):
     if WEAK and live and not jump and own.random() < WEAK.get('leave', 0.0):
         look = seq['looks'][0]
         look.update(mode='catch', target=live[0], first=0.0, turn=motion.away_rates(own, length, math.copysign(1.0, look['off'][0])))
+    own = random.Random(f'{a.seed}-{cur_scene_idx}-gone')
+    if 'gone' in WEAK and not live:
+        seq['looks'][0]['face'] += own.uniform(-0.7, 0.7)
+    elif 'gone' in WEAK and own.random() < WEAK['gone']:
+        look = seq['looks'][0]
+        look.update(mode='catch', target=live[0], first=0.0, turn=motion.gone_rates(own, length, math.copysign(1.0, look['off'][0])))
     seq.update(id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=rng.uniform(66.5, 71.5), twins=twins)
     # Walls may hide the first robot for a while, never for most of the time.
     if live and not jump:

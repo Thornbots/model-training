@@ -172,6 +172,15 @@ def away_rates(rng, length, side):
     return Blend(times, rates)
 
 
+def gone_rates(rng, length, side):
+    """Turn rates of a head that looks at its aim, turns away to `side` and never comes back."""
+    far, limit = rng.uniform(1.1, 2.2), rng.uniform(15.0, 40.0)
+    rate = min(rng.uniform(2.5, 6.0), 0.99 * math.sqrt(far * limit / 1.5))
+    ease = 1.5 * rate / limit
+    swing, start = far / rate + ease, rng.uniform(0.05, 0.45) * length
+    return Blend([start, start + ease, start + swing - ease, start + swing], [(0.0,), (side * rate,), (side * rate,), (0.0,)])
+
+
 def brisk_rates(rng, length, top=3.0, limit=3.0):
     """Start, stop or reverse along one line, again and again; the first change is in the middle of the first second or so."""
     way, speed, hard = rng.uniform(-math.pi, math.pi), rng.uniform(0.3, 1.0) * top, rng.uniform(0.5, 1.0) * limit

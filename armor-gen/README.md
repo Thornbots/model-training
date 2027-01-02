@@ -133,6 +133,7 @@ never trained on.
 - `weak = { spin = 0.6, leave = 0.35 }` (profile): clips with more robots, and shares of them whose first robot changes or reverses its
   spin in the clip, and whose camera looks away from it until it is out of view and comes back. `hide = 0.8` lets the robot that `close` puts beside
   another drive along with it, so that it stays half hidden.
+  `none = 0.8`: of every second clip four in five have no robot, only things that look like one. `gone = 0.7`: the camera looks away for good.
 - `fields = { arcc_2026 = 0.4 }` (profile): share of scenes on a real field, standing in a hall. `blender/fields.py` finds the free
   floor and sight lines from the mesh; robots drive up to 4 m/s there and steer around walls in clips over 1.5 s. The record's `place`
   names the field, `hall` or `room`, and `T_world_field` its pose. `arcc_s2` comes with the sim assets. `arcc_2026` is not in this

@@ -76,6 +76,18 @@ class Motion(unittest.TestCase):
             self.assertLess(min(angles[away:]), 0.05)
             self.assertGreater(min(angles), -1e-6)
 
+    def test_head_leaves_for_good(self):
+        for seed in range(200):
+            rng = random.Random(seed)
+            turn = motion.gone_rates(rng, 1.05, seed % 2 * 2 - 1)
+            first, seen = turn.at(0.0)[0][0], [turn.at(3.0 * i / 600) for i in range(601)]
+            self.assertAlmostEqual(first + 0.0, 0.0)
+            self.assertLessEqual(max(abs(q[2][0]) for q in seen), 40.0 + 1e-6)
+            self.assertLessEqual(max(abs(q[1][0]) for q in seen), 6.0 + 1e-9)
+            angles = [abs(q[0][0]) for q in seen]
+            self.assertEqual(angles, sorted(angles))
+            self.assertGreater(angles[-1], 1.09)
+
     def test_wheels_roll_without_slipping(self):
         straight = motion.Path(0.0, 0.0, 0.7, motion.Blend([0.0], [(2 * math.cos(0.7), 2 * math.sin(0.7))]), motion.Blend([0.0], [(0.0,)]))
         self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (1, 0), (1, 0)), 2 * 0.5 / 0.1, places=3)
