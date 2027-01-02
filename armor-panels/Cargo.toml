@@ -1,0 +1,18 @@
+[package]
+name = "armor-panels"
+version = "0.1.0"
+edition = "2021"
+description = "Shows armor panels in real size on a screen, to hold up to a camera"
+publish = false
+
+[dependencies]
+font8x8 = "0.3"
+png = "0.17"
+sdl2 = "0.37"
+toml = "1"
+
+[profile.release]
+strip = true
+
+[profile.test]
+opt-level = 2
