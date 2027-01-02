@@ -220,13 +220,15 @@ fn panels(at: usize, chunk: &Path, frames: &[Frame], i: usize) -> Result<Vec<Pan
 }
 
 /// The panel's number without its brightness and color, as unit vectors for five small shifts.
-fn shapes(crop: &Crop, sticker: bool) -> Vec<Vec<f32>> {
+fn shapes(crop: &Crop, sticker: bool, green: bool) -> Vec<Vec<f32>> {
     // A sticker's white print shows in the darkest channel; its bars, at both sides, would drown it.
     let (from, wide) = if sticker { (5, N - 10) } else { (0, N) };
     let g = |x: usize, y: usize| {
         let [b, g, r] = crop[y * N + from + x];
         if sticker {
             b.min(g).min(r)
+        } else if green {
+            g
         } else {
             b.max(g).max(r)
         }
@@ -330,8 +332,9 @@ struct Seen {
     number: Option<String>,
 }
 
-fn read(lib: &Library, p: &Panel) -> Seen {
-    let own = shapes(&p.crop, lib.sticker);
+/// How well the panel shows each number, by green or its brightest color, and the best of them.
+fn scores<'a>(lib: &'a Library, p: &Panel, green: bool) -> (Vec<(f64, &'a str)>, (f64, &'a str)) {
+    let own = shapes(&p.crop, lib.sticker, green);
     // Never a panel of the same scene.
     let like: Vec<(f32, &str)> = (0..lib.shapes.len())
         .filter(|&i| !lib.scenes[i].contains(&p.scene))
@@ -350,8 +353,20 @@ fn read(lib: &Library, p: &Panel) -> Seen {
         v.truncate(3);
         mean(&v)
     };
-    let all: Vec<(f64, &String)> = lib.kinds.iter().map(|k| (score(k), k)).collect();
-    let (best, seen) = all.iter().fold((f64::MIN, ""), |a, b| if b.0 > a.0 { (b.0, b.1) } else { a });
+    let all: Vec<(f64, &str)> = lib.kinds.iter().map(|k| (score(k), k.as_str())).collect();
+    let best = all.iter().fold((f64::MIN, ""), |a, b| if b.0 > a.0 { *b } else { a });
+    (all, best)
+}
+
+fn read(lib: &Library, p: &Panel) -> Seen {
+    let (mut all, (mut best, mut seen)) = scores(lib, p, false);
+    if !lib.sticker && (seen != p.number || best < 0.6) {
+        // A bright panel that also glows is at full scale in its own color: only green still shows the number.
+        let (every, top) = scores(lib, p, true);
+        if top.1 == p.number && top.0 >= 0.6 {
+            (all, (best, seen)) = (every, top);
+        }
+    }
     let gap = best - all.iter().find(|x| *x.1 == p.number).map_or(-1.0, |x| x.0);
     let name = |red: bool| if red { "red" } else { "blue" };
     let mut bad = vec![];

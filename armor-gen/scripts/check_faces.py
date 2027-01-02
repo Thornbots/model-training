@@ -48,10 +48,10 @@ def crops(folder):
                            track=(str(folder), rec.get('sequence'), r['id'], p['side']), frame=rec.get('frame'))
 
 
-def shape(crop, sticker):
+def shape(crop, sticker, green=False):
     """The panel's number without its brightness and colour, as unit vectors for five small shifts."""
     # A sticker's white print shows in the darkest channel; its bars, at both sides, would drown it.
-    g, out = (crop.min(2)[:, 5:-5] if sticker else crop.max(2)), []
+    g, out = (crop.min(2)[:, 5:-5] if sticker else crop[..., 1] if green else crop.max(2)), []
     for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
         w = np.roll(g, (dy, dx), (0, 1))[2:-2, 2:-2].ravel()
         w = w - w.mean()
@@ -104,9 +104,15 @@ def main():
                 films[c['track']][c['frame']] = c['crop']
             own = str(c['track'][:2])
             use = np.char.find(lib['scene'], own) < 0  # never a panel of the same scene
-            like = (lib['shape'][use] @ shape(c['crop'], bool(lib['sticker'])).T).max(1)
-            best = {n: float(np.sort(like[lib['number'][use] == n])[-3:].mean()) for n in np.unique(lib['number'])}
-            seen = max(best, key=best.get)
+            # A bright panel that also glows is at full scale in its own colour: only green still shows the number.
+            for green in (False,) if lib['sticker'] else (False, True):
+                like = (lib['shape'][use] @ shape(c['crop'], bool(lib['sticker']), green).T).max(1)
+                now = {n: float(np.sort(like[lib['number'][use] == n])[-3:].mean()) for n in np.unique(lib['number'])}
+                top = max(now, key=now.get)
+                if not green or top == c['number'] and now[top] >= 0.6:
+                    best, seen = now, top
+                if seen == c['number'] and best[seen] >= 0.6:
+                    break
             gap = best[seen] - best.get(c['number'], -1)
             hue = glow(c['crop'])
             dark = float(np.ptp(cv2.GaussianBlur(c['crop'].max(2), (3, 3), 0))) < 14
