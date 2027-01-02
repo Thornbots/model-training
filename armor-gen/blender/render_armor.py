@@ -80,6 +80,7 @@ RIG_YAW = PROFILE.get('rig_yaw_jitter_rad')
 RIG_PITCH = PROFILE.get('rig_pitch_jitter_rad')
 MB_P = PROFILE.get('motion_blur_p', 0.22)
 FOURS, CLOSE = PROFILE.get('fours') or 0.0, PROFILE.get('close') or 0.0
+GLOW = PROFILE.get('glow') or 0.0  # share of scenes whose LED panels glow in their dark part, see glow_look()
 CAMERA = PROFILE.get('camera') or {}  # shares of clips with a fast head, `standing` or `driving`, and of driving ones that are `brisk`
 MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
@@ -441,8 +442,8 @@ class LedSlot:
         bs.inputs['Emission Strength'].default_value = 1.0
         keep_loaded(self.mat)
 
-    def draw(self, d, sx, sy):
-        """Splat the LEDs with per-axis blur sigma sx, sy in mm."""
+    def draw(self, d, sx, sy, facing=1.0):
+        """Splat the LEDs with per-axis blur sigma sx, sy in mm. `facing` is the cosine of the view angle."""
         s0 = d['sigma0']
         out = np.zeros((self.ny, self.nx), np.float32)
         # Dot, then its wide faint halo scattered in the window.
@@ -453,7 +454,17 @@ class LedSlot:
             out += (gy * (d['amp'] * frac * s0 * s0 / (vx * vy))[:, None]).T @ gx
         px = np.ones((self.ny, self.nx, 4), np.float32)
         px[..., :3] = out[..., None] * np.array(d['colour'], np.float32)
-        view = s.view_settings
+        view, glow = s.view_settings, d['glow']
+        if glow:
+            x, y = self.xs[None] / 110, self.ys[:, None] / 110
+            back = linear(glow['back'] * np.clip(1 + glow['slope'] * (x * math.cos(glow['way']) + y * math.sin(glow['way'])), 0.1, 2.0))
+            grey = linear(glow['grey'] * np.exp(-((x - glow['at'][0]) ** 2 + (y - glow['at'][1]) ** 2) / (2 * glow['size'] ** 2)))
+            # The symbol stays readable: far away its thin strokes blur and darken, and the glow does not.
+            middle = out[self.ny // 4:-(self.ny // 4), self.nx // 4:-(self.nx // 4)]
+            hold = np.minimum(1.0, linear(0.62 - 0.27 * min(1.0, max(0.0, max(sx, sy) - 1.5) / 3.5)) * min(1.0, float(np.percentile(middle, 92))) / np.maximum(back + grey, 1e-6))
+            colour = [v * linear(1 - (1 - facing) * glow['fade']) if i == 1 and glow['blue'] else v for i, v in enumerate(d['colour'])]
+            level = glow['level'] * linear(1 - (1 - facing) * glow['dim']) / 2.0 ** view.exposure
+            px[..., :3] = level * ((out + back * hold)[..., None] * np.array(colour, np.float32) + (grey * hold)[..., None] * np.array((0.9, 0.9, 1.0), np.float32))
         if d['colour'][2] == 1.0 and view.view_transform == 'Standard':
             px[..., 1] = np.minimum(px[..., 1], BLUE_GREEN_MAX / 2.0 ** view.exposure)
         if s.render.use_persistent_data:  # Cycles keeps an image it has loaded, so each view gets the other one of two
@@ -461,6 +472,30 @@ class LedSlot:
             self.tex.image = self.img
         self.img.pixels.foreach_set(px.ravel())
         self.img.update()
+
+
+def linear(v):
+    """Display brightness, 0 to 1, as light."""
+    return np.where(np.asarray(v) <= 0.04045, np.asarray(v) / 12.92, ((np.asarray(v) + 0.055) / 1.055) ** 2.4)
+
+
+def glowing():
+    """Whether this scene's LED panels glow. All of them alike, so that the glow says nothing about number or class."""
+    return random.Random(f'{a.seed}-{cur_scene_idx}-glow').random() < GLOW
+
+
+def glow_look(rng, look):
+    """An LED panel as a camera often sees it: purer colour and no overexposure, dimmer as it turns away, a smaller symbol.
+
+    Wide ranges on purpose, not fitted to any real picture. Brightness is a share of full scale on the display."""
+    other, blue = float(linear(rng.choice((rng.uniform(0.02, 0.08), rng.uniform(0.05, 0.30))))), CLASS_TEAM[look['cls']] == 0
+    colour = (other, float(linear(rng.uniform(0.40, 0.75))), 1.0) if blue else (1.0, other, other * rng.uniform(0.6, 1.4))
+    fill = 2 * math.pi * look['sigma0'] ** 2 / 6.43 ** 2  # mean of a field of dots as a share of their peak
+    look.update(colour=colour, strength=1 / fill, glow=dict(
+        level=float(linear(rng.uniform(0.60, 1.15))), dim=rng.uniform(0.0, 0.6), fade=rng.uniform(0.0, 0.9), blue=blue, symbol=rng.uniform(0.80, 1.03), border=rng.uniform(0.75, 1.15),
+        back=rng.choice((rng.uniform(0.05, 0.30), rng.uniform(0.25, 0.60)))))
+    if rng.random() < 0.5:  # bright, with a strongly glowing dark part
+        look['glow'].update(level=float(linear(rng.uniform(1.0, 1.3))), dim=rng.uniform(0.0, 0.25), back=rng.uniform(0.35, 0.65))
 
 
 led_slots = []
@@ -496,6 +531,13 @@ def led_dots(rng, look):
     pattern = LED['patterns_mm'][look['kind']]
     xy = np.array(LED['border_mm'] + pattern, np.float64)
     amp = np.array([look['strength'] * max(0.2, rng.gauss(1.0, look['spread'])) for _ in xy])
+    glow, edge = look.get('glow'), len(LED['border_mm'])
+    if glow:
+        xy[edge:] *= glow['symbol']
+        amp[:edge] *= glow['border']
+        own = random.Random(f"{a.seed}-{cur_scene_idx}-glow-{len(led_panels)}")
+        glow = dict(glow, slope=own.uniform(0.0, 1.4), way=own.uniform(0.0, 2 * math.pi), grey=own.uniform(0.0, 0.35) if own.random() < 0.5 else 0.0,
+                    at=(own.uniform(-0.5, 0.5), own.uniform(-0.5, 0.5)), size=own.uniform(0.15, 0.5))
     if look['scan']:
         sc = look['scan']
         idx = np.round(xy[:, sc['axis']] / 6.43 + 8).astype(int)
@@ -503,7 +545,7 @@ def led_dots(rng, look):
     if rng.random() < 0.25:
         for k in rng.sample(range(len(xy)), rng.randint(1, 6)):
             amp[k] *= rng.choice((0.0, 0.0, 0.25))
-    return dict(xy=xy, amp=amp, **{k: look[k] for k in ('colour', 'sigma0', 'halo', 'halo_mm', 'sigma_px')})
+    return dict(xy=xy, amp=amp, glow=glow, **{k: look[k] for k in ('colour', 'sigma0', 'halo', 'halo_mm', 'sigma_px')})
 
 
 def attach_led_window(panel, cls, lit, mount_key):
@@ -514,6 +556,8 @@ def attach_led_window(panel, cls, lit, mount_key):
         rng = random.Random(f'{a.seed}-{cur_scene_idx}-led-{len(robot_leds)}')
         kind = LED_PATTERN[cls]
         robot_leds[key] = (rng, led_robot(rng, cls, kind, lit))
+        if glowing():
+            glow_look(random.Random(f'{a.seed}-{cur_scene_idx}-glow-robot-{len(robot_leds)}'), robot_leds[key][1])
     rng, look = robot_leds[key]
     while len(led_slots) <= len(led_panels):
         led_slots.append(LedSlot(len(led_slots)))
@@ -548,7 +592,7 @@ def update_leds(img_w, img_h):
         # Pixels per mm along the panel's x and y.
         ax = (Vector(project(mw @ Vector((0.001, 0, 0)), img_w, img_h)) - c).length
         ay = (Vector(project(mw @ Vector((0, 0.001, 0)), img_w, img_h)) - c).length
-        slot.draw(dots, min(20.0, dots['sigma_px'] / max(ax, 1e-4)), min(20.0, dots['sigma_px'] / max(ay, 1e-4)))
+        slot.draw(dots, min(20.0, dots['sigma_px'] / max(ax, 1e-4)), min(20.0, dots['sigma_px'] / max(ay, 1e-4)), min(1.0, normal.dot((cam.location - o).normalized())))
 
 
 LED_PATTERN = {c['id']: c.get('pattern') for c in M['classes']}
@@ -1018,6 +1062,8 @@ def scene_record(pending, truth, img_w, img_h, hfov):
         if root not in [b['root'] for b in bots]:
             towers.setdefault(root.name, []).append(dict(class_id=cls, T_world_panel=record.rows(record.rigid(panel.matrix_world)), labelled=labelled(panel, truth)))
     out['place'] = PLACE or ('room' if scene_state['scene_type'] == 2 else 'hall')
+    if LED and GLOW:
+        out['led_look'] = 'glow' if glowing() else 'clean'
     if PLACE:
         out['T_world_field'] = record.rows(record.rigid(field_objs[PLACE][0].matrix_world))
     out['structures'] = [dict(name=k_, panels=v) for k_, v in towers.items()]

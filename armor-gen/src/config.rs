@@ -288,6 +288,9 @@ pub struct Profile {
     /// With `sequence`: share of scenes on each real field: `arcc_2026`, `arcc_s2`. The others are halls and rooms.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, f64>,
+    /// Share of scenes whose LED panels glow in their dark part, with purer colours that dim as a panel turns away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<f64>,
     /// With `sequence`: two robots that drive together, push each other for about a second and part. For tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch: Option<bool>,
@@ -532,7 +535,10 @@ impl Config {
                 || p.sequence == Some(0)
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
-                || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
+                || [p.depth, p.fours, p.close, p.glow]
+                    .iter()
+                    .flatten()
+                    .any(|v| !(0.0..=1.0).contains(v))
                 || (p.close.is_some() || p.touch.is_some() || !p.fields.is_empty() || !p.camera.is_empty()) && p.sequence.is_none()
                 || p.camera
                     .iter()
