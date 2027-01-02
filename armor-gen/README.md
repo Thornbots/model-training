@@ -125,6 +125,7 @@ never trained on.
 - `fours` (profile): share of sticker robots of class 2/4 that show a 4, from face set `sticker_4`; the record's `number`
   says which. Dot matrix has no 2.
 - `close` (profile): share of clips where one robot's path is moved as near another's as their boxes allow.
+- `touch = true` (profile, with `sequence` of 120): two robots drive together, push each other for about a second and part. For tests only.
 - `camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }` (profile): shares of clips whose head swings at 1-6 rad/s while the
   camera stands or drives, and the share of clips with a driving camera in which it starts, stops or reverses at up to 3 m/s^2.
   The head swings past a robot, or onto it, follows it, looks away and comes back. Ordinary clips add some fast turns of their own.

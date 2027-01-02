@@ -288,6 +288,9 @@ pub struct Profile {
     /// With `sequence`: share of scenes on each real field: `arcc_2026`, `arcc_s2`. The others are halls and rooms.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, f64>,
+    /// With `sequence`: two robots that drive together, push each other for about a second and part. For tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch: Option<bool>,
     /// With `sequence`: shares of clips whose head swings fast, with the camera `standing` or `driving`, and the share of
     /// clips with a driving camera in which it starts, stops or reverses (`brisk`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -530,7 +533,7 @@ impl Config {
                 || p.sequence.is_some() && apart
                 || p.frame_s.is_some_and(|v| !(v > 0.0) || p.sequence.is_none())
                 || [p.depth, p.fours, p.close].iter().flatten().any(|v| !(0.0..=1.0).contains(v))
-                || (p.close.is_some() || !p.fields.is_empty() || !p.camera.is_empty()) && p.sequence.is_none()
+                || (p.close.is_some() || p.touch.is_some() || !p.fields.is_empty() || !p.camera.is_empty()) && p.sequence.is_none()
                 || p.camera
                     .iter()
                     .any(|(k, v)| !["standing", "driving", "brisk"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))

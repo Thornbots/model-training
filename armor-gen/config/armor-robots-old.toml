@@ -175,6 +175,15 @@ sequence = 300
 depth = 1.0
 fours = 0.63
 fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+[profiles.touch]
+hdri = "heldout"
+heldout = true
+bright = true
+robots = ["known"]
+sequence = 120
+touch = true
+depth = 1.0
+fours = 0.63
 [profiles.show]
 bright = true
 robots = ["known"]
@@ -289,6 +298,12 @@ name = "old_film_new"
 profile = "film_new"
 count = 6000
 seed = 6108
+
+[[splits]]
+name = "old_touch"
+profile = "touch"
+count = 480
+seed = 6109
 
 [[splits]]
 name = "old_show"

@@ -2538,7 +2538,7 @@ def bodies_apart(p, q, times):
         boxes = []
         for r in (p, q):
             m, box = r['path'].at(t), r['bot']['box']
-            c, n = math.cos(m['yaw']), math.sin(m['yaw'])
+            c, n = math.cos(m['yaw'] + r['bot']['axis']), math.sin(m['yaw'] + r['bot']['axis'])  # the box is in the record's frame
             x, y = box['centre'][:2]
             boxes.append(((m['x'] + c * x - n * y, m['y'] + n * x + c * y), ((c, n), (-n, c)), (box['size'][0] / 2, box['size'][1] / 2)))
         (o, u, h), (w, v, k) = boxes
@@ -2792,6 +2792,64 @@ def sequence_scene(rng, room):
         if hidden > 5:
             for name in walls:
                 bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
+    return pending
+
+
+def touch_scene(rng, room):
+    """Two robots drive together, touch and push for about a second, and part; returns pending. Clips take turns in colours and in who hides whom."""
+    length, turn = (SEQUENCE - 1) * FRAME_S, cur_scene_idx + (0 if STICKER else 1)
+    times, still = sequence_times(length), motion.Blend([0.0], [(0.0,)])
+    bound = (room[0] - 0.55, -6.5, room[1] - 0.6) if room else (7.5, -7.5, 7.5)
+    inside = lambda q, gap: abs(q[0]) < bound[0] - gap and bound[1] + gap < q[1] < bound[2] - gap
+    first, same = rng.randrange(8), turn % 2 == 0
+    second = (first // 4 if same else 1 - first // 4) * 4 + (first + rng.randrange(1, 4)) % 4
+    seq.update(bots=[], length=length, jump=False, aim=None, twins=False)
+    pending = []
+    for cls in (first, second):
+        _, entries = make_robot((0, 0, 0), 0.0, cls // 4, cls, rng, design=rng.choice([d for d in ROBOTS if d != 'lifter']))
+        pending.extend(entries)
+    bpy.context.view_layer.update()
+    for attempt in range(400):
+        eye, far = (rng.uniform(-0.8, 0.8), rng.uniform(-4.5, -2.5)), rng.uniform(*((2.3, 2.9), (2.9, 3.7), (3.7, 4.5))[cur_scene_idx % 3])
+        sight = math.pi / 2 + rng.uniform(-0.3, 0.3)
+        push = sight + (rng.choice((0, math.pi)) + rng.uniform(-0.3, 0.3) if cur_scene_idx % 3 == 1 or STICKER and cur_scene_idx % 3 == 0 else rng.choice((-1, 1)) * math.pi / 2 + rng.uniform(-0.5, 0.5))
+        u, yaws = (math.cos(push), math.sin(push)), [push + rng.randrange(4) * math.pi / 2 + rng.gauss(0, spread) - b['axis'] for b, spread in zip(bots, (0.08, 0.25))]
+        # Both speeds have the same knots, so the gap is steady to the last digit while they push.
+        t1, hold = rng.uniform(0.40, 0.60), rng.uniform(0.8, 1.0)
+        knots, along = (t1 - rng.uniform(0.35, 0.5), t1, t1 + hold, t1 + hold + rng.uniform(0.3, 0.5)), rng.uniform(0.2, 0.8)
+        close, part = rng.uniform(0.8, 1.6), rng.uniform(0.8, 1.6)
+        aside = [rng.uniform(-0.25, 0.25)] * 4
+        rates = [[(v * u[0] - w * u[1], v * u[1] + w * u[0]) for v, w in zip(r, aside)]
+                 for r in ((along + 0.7 * close, along, along, along - 0.7 * part), (along - 0.3 * close, along, along, along + 0.3 * part))]
+        paths = [motion.Path(0.0, 0.0, y, motion.Blend(knots, r), still) for y, r in zip(yaws, rates)]
+        pair, when = [dict(bot=b, path=p) for b, p in zip(bots, paths)], t1 + hold / 2
+        middle = eye[0] + far * math.cos(sight), eye[1] + far * math.sin(sight)
+
+        def put(d):
+            for p, side in zip(paths, (-0.5, 0.5)):
+                here = p.at(when)
+                p.start = p.start[0] + middle[0] + side * d * u[0] - here['x'], p.start[1] + middle[1] + side * d * u[1] - here['y']
+        near, wide = 0.2, 1.6
+        for _ in range(14):  # the distance between centres at which the bodies touch
+            d = (near + wide) / 2
+            put(d)
+            near, wide = (d, wide) if bodies_apart(*pair, (when,)) < 0.004 else (near, d)
+        put(wide)
+        tracks = [[(q['x'], q['y']) for q in map(p.at, times)] for p in paths]
+        if all(inside(q, 0.45) and apart(q, eye) > 1.0 for t in tracks for q in t) and bodies_apart(*pair, [i / 120 for i in range(int(length * 120) + 1)]) > 0:
+            break
+    else:
+        raise SystemExit(f'no room for touching robots in scene {cur_scene_idx}')
+    for q, path, track, away in zip(bots, paths, tracks, (push + math.pi, push)):  # barrels point away from the other robot
+        q['pitch'].rotation_euler.y = min(q['pitch'].rotation_euler.y, 0.0)
+        q['yaw'].rotation_euler.z = away + rng.uniform(-0.8, 0.8) - path.yaw
+        seq['bots'].append(dict(bot=q, path=path, track=track, rolls=robot_wheels(q, path, length), hold=False, head=q['yaw'].rotation_euler.z, sweep=0.0, plane=None, drive='touch', turning='still'))
+    drive = motion.drive_rates(rng, length, 0.8, 'steady')[1] if turn % 2 else motion.Blend([0.0], [(0.0, 0.0)])
+    seq['eye'] = [motion.Path(*eye, 0.0, drive, still)]
+    seq['looks'] = [dict(mode='follow', target=seq['bots'][0], lag=rng.uniform(0.02, 0.18), off=(rng.uniform(-0.12, 0.12), rng.uniform(-0.10, 0.06)), z=rng.uniform(0.30, 0.60),
+                         roll=math.radians(rng.gauss(0, 1.7)), pitch=0.0, sway=[(rng.uniform(0.0, 0.008), rng.uniform(1.0, 6.0), rng.uniform(0, 6.3)) for _ in range(3)])]
+    seq.update(id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=rng.uniform(66.5, 71.5))
+    bpy.context.view_layer.update()
     return pending
 
 
@@ -3483,7 +3541,7 @@ for index in range(a.start_index, end_index):
             pending = object_scene(random.Random(f'{a.seed}-{scene_idx}-objects'), scene_idx, (room_half_x, room_back_y) if scene_type == 2 else None)
 
         if SEQUENCE:
-            pending = show_scene() if SHOW else sequence_scene(random.Random(f'{a.seed}-{scene_idx}-sequence'), (room_half_x, room_back_y) if scene_type == 2 else None)
+            pending = show_scene() if SHOW else (touch_scene if PROFILE.get('touch') else sequence_scene)(random.Random(f'{a.seed}-{scene_idx}-sequence'), (room_half_x, room_back_y) if scene_type == 2 else None)
 
         scene_state = {
             'pending': pending, 'is_empty': is_empty, 'scene_type': scene_type,
