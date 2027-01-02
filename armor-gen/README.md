@@ -126,6 +126,9 @@ never trained on.
   says which. Dot matrix has no 2.
 - `close` (profile): share of clips where one robot's path is moved as near another's as their boxes allow.
 - `touch = true` (profile, with `sequence` of 120): two robots drive together, push each other for about a second and part. For tests only.
+- `towers = 0.1` (profile, with `sequence`): share of the scenes off the real fields that also have a base, an outpost or both, so that a network has seen some; our matches have none. Robots and
+  their paths stay as they would be without them. Half the outposts turn, 15% are unlit. They are in the record's `structures` and in the depth, never in `robots` or the mask. `new` designs
+  get their own models (`steps`, `square`), which never train.
 - `glow = 0.5` (LED profiles): share of scenes whose panels look as a camera often sees them: glowing dark part, purer colour, no overexposure, dimmer when turned, symbol often smaller; half of these robots stay bright with a strong glow. Ranges are wide and fitted to no picture. All panels of a scene alike; the record says `led_look`: `glow` or `clean`.
 - `camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }` (profile): shares of clips whose head swings at 1-6 rad/s while the
   camera stands or drives, and the share of clips with a driving camera in which it starts, stops or reverses at up to 3 m/s^2.

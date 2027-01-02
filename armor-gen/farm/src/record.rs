@@ -82,6 +82,54 @@ fn camera_fault(before: &Value, rec: &Value, dt: f64) -> Option<(String, String)
     (v > 0.03 || spin > 0.1).then(|| ("camera".into(), format!("{v:.3} m/s, {spin:.3} rad/s")))
 }
 
+/// Faults of one base or outpost.
+fn structure(rec: &Value, w: &Value, before: Option<(&Value, f64)>, depth: Option<&Map>, cam: &M4, bad: &mut Faults) {
+    let (t, name) = (
+        m4(&w["T_world_structure"]),
+        format!("{} {}", w["kind"].as_str().unwrap_or("?"), w["id"]),
+    );
+    let panels = items(&w["panels"]);
+    if w["kind"] != "base" && w["kind"] != "outpost"
+        || (t[2][2] - 1.0).abs() > 1e-5
+        || w["lit"] != true && panels.iter().any(|p| p["labelled"] == true)
+    {
+        bad.push(("structure".into(), format!("{name}: kind, tilt or an unlit panel with a label")));
+    }
+    if let Some((b, dt)) = before {
+        let same = items(&b["structures"]).iter().find(|q| q["id"] == w["id"]).is_some_and(|o| {
+            let a = m4(&o["T_world_structure"]);
+            let turn = t[1][0].atan2(t[0][0]) - a[1][0].atan2(a[0][0]) - num(&w["spin"]) * dt;
+            (turn - (turn / TAU).round_ties_even() * TAU).abs() <= 1e-3 && norm(std::array::from_fn(|i| t[i][3] - a[i][3])) <= 1e-4
+        });
+        if !same {
+            bad.push((
+                "structure".into(),
+                format!("{name}: moved, new, or not turning as its spin says"),
+            ));
+        }
+    }
+    let Some(depth) = depth else { return };
+    for p in panels {
+        let wide = num(&p["box_width"]);
+        if !(num(&p["visible_share"]) >= 0.97 && num(&p["turn"]) <= 1.0 && wide >= 24.0) {
+            continue;
+        }
+        let at = |i: usize| (items(&p["corners_px"]).iter().map(|c| num(&c[i])).sum::<f64>() / 8.0).round_ties_even() as i64;
+        let (x, y, m) = (at(0), at(1), m4(&p["T_world_panel"]));
+        let near = (y - 1..y + 2).flat_map(|v| (x - 1..x + 2).map(move |u| (u, v)));
+        let near = near.filter(|&(u, v)| u >= 0 && v >= 0 && u < depth.wide as i64 && v < depth.high as i64);
+        let seen = median(near.map(|(u, v)| depth.px[v as usize * depth.wide + u as usize] as f64).collect()) / 1000.0;
+        let far = apply(cam, [m[0][3], m[1][3], m[2][3]])[2];
+        let spin = Some(&rec["camera"]["spin_cam"])
+            .filter(|s| s.is_array())
+            .map_or(0.0, |s| norm(v3(s)));
+        let smear = spin * num(&rec["camera"]["K"]["fx"]) * rec["exposure_s"].as_f64().unwrap_or(0.0) / wide;
+        if (seen - far).abs() > 0.04 + 0.1 * smear {
+            bad.push(("structure".into(), format!("{name}: panel depth {seen:.3} m, true {far:.3}")));
+        }
+    }
+}
+
 /// Faults of one record, and how far depth is from each clear panel in metres.
 fn check(rec: &Value, labels: &[Vec<f64>], before: Option<&Value>, maps: Option<(&Map, &Map)>) -> (Faults, Vec<f64>) {
     let (mut bad, mut gaps, mut used) = (Faults::new(), vec![], vec![false; labels.len()]);
@@ -202,6 +250,9 @@ fn check(rec: &Value, labels: &[Vec<f64>], before: Option<&Value>, maps: Option<
             }
             gaps.push(seen - mid);
         }
+    }
+    for w in items(&rec["structures"]).iter().filter(|w| !w["kind"].is_null()) {
+        structure(rec, w, before.zip(dt), maps.map(|m| m.1), &cam, &mut bad);
     }
     let robots = labels.iter().filter(|q| (q[0] as i64) < 8).count();
     if robots != labelled {
