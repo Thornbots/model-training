@@ -104,27 +104,6 @@ def check(rec, labels, before, mask, depth):
                 if abs(seen - mid[2]) > 0.03 + 0.1 * smear:
                     bad.append(('panel depth', f'robot {r["id"]} {p["side"]}: {seen:.3f} m, true {mid[2]:.3f}'))
                 GAPS.append(seen - mid[2])
-    for w in rec.get('structures') or []:
-        if 'kind' not in w:
-            continue
-        t, name = np.array(w['T_world_structure']), f'{w["kind"]} {w["id"]}'
-        if w['kind'] not in ('base', 'outpost') or abs(t[2, 2] - 1) > 1e-5 or not w['lit'] and any(p['labelled'] for p in w['panels']):
-            bad.append(('structure', f'{name}: kind, tilt or an unlit panel with a label'))
-        if before is not None:
-            o = next((q for q in before['structures'] if q['id'] == w['id']), None)
-            a, dt = np.array(o['T_world_structure']) if o else None, rec['time_s'] - before['time_s']
-            turn = math.remainder(math.atan2(t[1, 0], t[0, 0]) - math.atan2(a[1, 0], a[0, 0]) - w['spin'] * dt, 2 * math.pi) if o else 9
-            if abs(turn) > 1e-3 or np.linalg.norm(t[:3, 3] - a[:3, 3]) > 1e-4:
-                bad.append(('structure', f'{name}: moved, new, or not turning as its spin says'))
-        for p in w['panels'] if depth is not None else ():
-            if (p['visible_share'] or 0) < 0.97 or p['turn'] > 1.0 or p['box_width'] is None or p['box_width'] < 24:
-                continue
-            x, y = np.mean(p['corners_px'], 0) / 2
-            far = (np.linalg.inv(np.array(rec['camera']['T_world_cam'])) @ np.r_[np.array(p['T_world_panel'])[:3, 3], 1])[2]
-            seen = np.median(depth[round(y) - 1:round(y) + 2, round(x) - 1:round(x) + 2]) / 1000
-            smear = np.linalg.norm(rec['camera']['spin_cam'] or 0) * rec['camera']['K']['fx'] * (rec['exposure_s'] or 0) / p['box_width']
-            if abs(seen - far) > 0.04 + 0.1 * smear:
-                bad.append(('structure', f'{name}: panel depth {seen:.3f} m, true {far:.3f}'))
     robots = sum(int(q[0]) < 8 for q in labels)
     if robots != sum(p['labelled'] for r in rec['robots'] for p in r['panels']):
         bad.append(('label', f'{robots} robot labels'))

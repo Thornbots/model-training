@@ -12,8 +12,6 @@ A panel's visible_share is the seen share of its window, 0 from 90 degrees on. b
 bar's camera side, left and right, at any angle; it stays under about 0.5 because the frame covers the rest. An old panel's
 bars still show as a strip well past 90 degrees, on some robots to 140. bars_px2 is the picture area of what is seen of both.
 An unlit panel has them too.
-structures  Bases and outposts, which are no robots: never in `robots`, 0 in the mask, in the depth like everything else. `spin` is the turning
-speed in rad/s. Their panels have labels of their own classes, from 8 on.
 state14 is armor_tracker.hpp's order with the front panel as the tracked one: position (3) of the centre at the panels'
 middle height, velocity (3), acceleration (3), yaw of the front panel's direction, spin, its radius, dz, the other radius.
 The front and back panels are at z + dz, the left and right ones at z - dz.
@@ -53,8 +51,8 @@ def intrinsics(cam, graph, w, h):
     return p[0][0] * w / 2, p[1][1] * h / 2, w / 2 * (1 - p[0][2]), h / 2 * (1 + p[1][2])
 
 
-def measure(bot):
-    """Outline mesh of a finished robot or structure, panels included; returns (own vertices, panel corners) in its root's frame."""
+def register(bot):
+    """Measure a finished robot once: outline mesh, body box, radii. Needs its panels attached."""
     root = bot['root']
     tree, own = robots.solid(root)
     # A panel's CAD frame has 100,000 vertices: its outer box does for outlines.
@@ -68,13 +66,6 @@ def measure(bot):
     boards = np.concatenate(boards)
     bot['bvh'] = [tree, BVHTree.FromPolygons(boards.tolist(), sides)]
     bot['points'] = np.concatenate([own, boards])
-    return own, boards
-
-
-def register(bot):
-    """Measure a finished robot once: outline mesh, body box, radii. Needs its panels attached."""
-    root = bot['root']
-    own, boards = measure(bot)
     scale, c, s = np.array(root.matrix_world.to_scale()), math.cos(-bot['axis']), math.sin(-bot['axis'])
     sized = lambda pts: pts * scale @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]])
     body = np.concatenate([sized(robots.solid(root, ('bot-launcher', 'barrel'))[1]), sized(boards)])
@@ -156,28 +147,6 @@ def robot_entry(bot, cam, scene, graph, k, w, h, belongs, view, labelled, ends, 
             size=[round((local[1] - local[0]).length, 5), round((local[3] - local[0]).length, 5)], distance=round(to_cam.length, 4), turn=round(math.acos(facing), 5),
             box=box, box_width=None if box is None else round(box[2] - box[0], 2), visible_share=round(view(panel), 3) if facing > 0 else 0.0,
             bars_visible=lit_bars, bars_px2=bars_px2, labelled=labelled(panel)))
-    return out
-
-
-def structure_entry(w, cam, scene, graph, k, size, belongs, view, labelled, ends, box_local):
-    """One base's or outpost's record. Its frame: origin on the ground in its middle, +z up, turning with it."""
-    cam_inv, (fx, fy, cx, cy), eye = cam.matrix_world.inverted(), k, cam.matrix_world.translation
-    share, whole = outline(w, scene, graph, cam_inv, k, *size, belongs)
-
-    def pixel(p):
-        q = CV @ cam_inv @ p
-        return [round(q.x / q.z * fx + cx, 3), round(q.y / q.z * fy + cy, 3)] if q.z > 0.05 else None
-    lo, hi = w['points'].min(0), w['points'].max(0)
-    out = dict(id=w['id'], name=w['root'].name, kind=w['kind'], model=w['model'], colour=('blue', 'red')[w['color']], lit=w['lit'], panel_type=w['type'],
-               T_world_structure=rows(rigid(w['root'].matrix_world)), spin=round(w['spin'], 6), body_box=dict(centre=[round(float(v), 4) for v in (lo + hi) / 2], size=[round(float(v), 4) for v in hi - lo]),
-               distance=round((w['root'].matrix_world.translation - eye).to_2d().length, 4), visible_share=None if share is None else round(share, 3), outline_box=whole, panels=[])
-    for panel in w['panels']:
-        m = panel.matrix_world
-        to_cam = eye - m.translation
-        facing = max(-1.0, min(1.0, (m.to_3x3() @ Vector((0, 0, 1))).normalized().dot(to_cam.normalized())))
-        box = [pixel(m @ p) for p in box_local]
-        out['panels'].append(dict(class_id=panel['cls'], T_world_panel=rows(rigid(m)), corners_px=[pixel(m @ p) for p in ends(panel)], distance=round(to_cam.length, 4), turn=round(math.acos(facing), 5),
-                                  box_width=None if None in box else round(max(p[0] for p in box) - min(p[0] for p in box), 2), visible_share=round(view(panel), 3) if facing > 0 else 0.0, labelled=labelled(panel)))
     return out
 
 

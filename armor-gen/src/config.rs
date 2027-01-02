@@ -291,9 +291,6 @@ pub struct Profile {
     /// Share of scenes whose LED panels glow in their dark part, with purer colours that dim as a panel turns away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glow: Option<f64>,
-    /// With `sequence`: share of the scenes off the real fields that also have a base or an outpost.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub towers: Option<f64>,
     /// With `sequence`: two robots that drive together, push each other for about a second and part. For tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch: Option<bool>,

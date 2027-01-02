@@ -100,7 +100,6 @@ SIGNS = PROFILE.get('signs', False)
 TILES = PROFILE.get('tiles', False)
 MARKS = PROFILE.get('marks', False)
 STRUCTURES = PROFILE.get('structures', False)
-TOWERS = PROFILE.get('towers') or 0.0  # share of the sequence scenes off the real fields with a base or an outpost
 SYMBOLS = PROFILE.get('symbols') or 0.0  # share of lit robots and loose plates that carry a base or outpost symbol instead of a number
 TURN_COS = math.cos(math.radians(PROFILE['label_turn'])) if PROFILE.get('label_turn') else 0.05  # label panels turned up to this (0.05: 87.1 degrees)
 TURN_MIN_PX = PROFILE.get('label_min_px') or 5.0  # and at least this wide and tall
@@ -1067,7 +1066,7 @@ def scene_record(pending, truth, img_w, img_h, hfov):
         out['led_look'] = 'glow' if glowing() else 'clean'
     if PLACE:
         out['T_world_field'] = record.rows(record.rigid(field_objs[PLACE][0].matrix_world))
-    out['structures'] = [record.structure_entry(w, cam, s, graph, k, (img_w, img_h), belongs_to, view, lambda q: labelled(q, truth), bar_ends, BOX_LOCAL) for w in seq['towers']] if seq.get('towers') else [dict(name=k_, panels=v) for k_, v in towers.items()]
+    out['structures'] = [dict(name=k_, panels=v) for k_, v in towers.items()]
     return out
 
 
@@ -2328,55 +2327,44 @@ def loose_plates(rng, root):
     return w, 0.12
 
 
-def tower(rng, root, kind, color=None, lit=True, model=None):
+def tower(rng, root, kind):
     """A base (tapered, one plate in front and one on each side) or an outpost (a column with a collar of three plates).
-    Every plate is a real lit panel of its own class, labelled by the robots' rules. Front towards -y; returns width and depth.
-    Models `steps` (a base of two blocks) and `square` (an outpost with a square column) are for checking only."""
-    color = rng.randrange(2) if color is None else color
+    Every plate is a real lit panel of its own class, labelled by the robots' rules. Front towards -y; returns width and depth."""
+    color = rng.randrange(2)
     cls, identity = STRUCTURE_CLASS[color, kind], 4 if kind == 'base' else 5
     root['own_class'] = True
     if SYMBOLS and not ROBOTS and rng.random() < 0.6:  # a tower must not give its plates away: any number, or the other symbol
         cls, identity = any_class(rng, color, 0.3)
     shell = material('obj-tower', rng.choice(((0.01, 0.01, 0.012), (0.03, 0.033, 0.036), (0.07, 0.075, 0.075), (0.35, 0.35, 0.34))), roughness=rng.uniform(0.35, 0.8))
     lamp = rng.choice(bar_mats[color]) if STICKER else material('obj-tower-lamp', ((0.02, 0.3, 1.0), (1.0, 0.07, 0.03))[color], emission=math.exp(rng.uniform(math.log(1.5), math.log(30))), roughness=0.4)
-    lamp = lamp if lit else unlit_bar_mat
     print_ = material('obj-tower-print', (0.8, 0.8, 0.78), roughness=0.6)
     if kind == 'base':
         h, w0, w1, d0, d1 = rng.uniform(0.8, 1.35), rng.uniform(0.55, 0.9), rng.uniform(0.22, 0.34), rng.uniform(0.5, 0.8), rng.uniform(0.2, 0.3)
         verts = [(x * w / 2, y * d / 2, z) for w, d, z in ((w0, d0, 0), (w1, d1, h)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-        if model == 'steps':
-            boxes('obj-tower', [((0, 0, h * 0.2), (w0, d0, h * 0.4), 0), ((0, 0, h * 0.7), ((w0 + w1) / 2, (d0 + d1) / 2, h * 0.6), 0)], [shell], root)
-        else:
-            raw_mesh('obj-tower', verts, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [shell], parent=root)
+        raw_mesh('obj-tower', verts, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], [shell], parent=root)
         boxes('obj-tower-top', [((0, 0, h + 0.05), (w1 * rng.uniform(0.9, 1.8), 0.05, 0.03), 0), ((0, 0, h + 0.02), (0.05, 0.05, 0.05), 1)], [lamp, shell], root)
         if rng.random() < 0.6:
             text_on(rng, root, 0, -d0 / 2 * 0.93 - 0.01, h * 0.15, 0.16, print_)
         share = rng.uniform(0.5, 0.72)
         z, front, side = h * share, (d0 + (d1 - d0) * share) / 2, (w0 + (w1 - w0) * share) / 2
         mounts = [(-math.pi / 2, front, -math.atan2((d0 - d1) / 2, h))] + [(yaw, side, -math.atan2((w0 - w1) / 2, h)) for yaw in (0.0, math.pi)]
-        if model == 'steps':
-            mounts = [(-math.pi / 2, (d0 + d1) / 4, -0.26)] + [(yaw, (w0 + w1) / 4, -0.26) for yaw in (0.0, math.pi)]
         size = w0, d0
     else:
         h, r = rng.uniform(1.1, 1.7), rng.uniform(0.13, 0.22)
         z, collar, spin = h * rng.uniform(0.6, 0.8), r + rng.uniform(0.04, 0.1), rng.uniform(-math.pi, math.pi)
-        if model == 'square':
-            boxes('obj-tower', [((0, 0, h / 2), (r * 1.6, r * 1.6, h), 0), ((0, 0, 0.09), (r * 2.6, r * 2.6, 0.18), 0)], [shell], root)
-        else:
-            cylinder('obj-tower', (0, 0, h / 2), r, h, shell, root)
-            cylinder('obj-tower-foot', (0, 0, 0.06), r * 1.7, 0.12, shell, root)
+        cylinder('obj-tower', (0, 0, h / 2), r, h, shell, root)
+        cylinder('obj-tower-foot', (0, 0, 0.06), r * 1.7, 0.12, shell, root)
         cylinder('obj-tower-collar', (0, 0, z), collar, 0.10, shell, root)
         cylinder('obj-tower-top', (0, 0, h + 0.02), r * 0.8, 0.03, lamp, root)
         tilt = rng.choice((-1, 1)) * 0.26
         mounts = [(spin + k * 2 * math.pi / 3, collar, tilt) for k in range(3)]
         size = 3.4 * r, 3.4 * r
     fmat, bmat = rng.choice(frame_mats), rng.choice(bar_mats[color]) if STICKER else unlit_bar_mat
-    bmat = bmat if lit else unlit_bar_mat
     for yaw, out, tilt in mounts:
         c, q, gap = math.cos(yaw), math.sin(yaw), 0.045 + 0.06 * abs(math.sin(tilt))
         boxes('obj-tower-arm', [((out + gap / 2 - 0.02, 0, 0), (gap, 0.06, 0.04), 0)], [shell], root, (0, 0, z), (0, 0, yaw))
-        panel, fs = attach_panel(root, (c * (out + gap), q * (out + gap), z), (0, tilt, yaw), cls, color, identity, False, False, False, bmat, fmat, lit=lit)
-        objs['panels'].append((root, cls, color, identity, fs, lit, panel))
+        panel, fs = attach_panel(root, (c * (out + gap), q * (out + gap), z), (0, tilt, yaw), cls, color, identity, False, False, False, bmat, fmat)
+        objs['panels'].append((root, cls, color, identity, fs, True, panel))
         # A point of its own name to aim at: visible_items accepts a hit within 2 cm.
         note_item(empty('obj-tower-aim', root, (c * (out + gap), q * (out + gap), z), (0, 0, yaw + math.pi / 2)), kind, ('blue', 'red')[color], (0, 0, 0), 0.131)
     return size
@@ -2632,59 +2620,6 @@ def stand_close(eye, free, times):
     other['path'].start = old
 
 
-TOWER_ROOM = dict(base=0.62, outpost=0.40)  # m, radius each keeps clear
-
-
-def place_towers(eye, near, inside, fixed, movers, times):
-    """Add bases and outposts, turning or still, where they leave the robots their paths. Own random stream.
-
-    One or two, never on a real field: our matches have none. One mostly stands where the camera looks."""
-    rng, held, still = random.Random(f'{a.seed}-{cur_scene_idx}-towers'), 'new' in (PROFILE.get('robots') or []), motion.Blend([0.0], [(0.0,)])
-    seq['towers'] = []
-    if PLACE or rng.random() >= TOWERS:
-        return
-    wanted = [(rng.randrange(2), k) for k in rng.choice((('base',), ('outpost',), ('outpost', 'base')))]
-    rng.shuffle(wanted)
-    in_view, band = rng.random() < 0.9, rng.choice(((1.3, 3.0), (3.0, 6.0), (6.0, 12.0)))
-
-    def spot(color, kind, seen):
-        r = TOWER_ROOM[kind]
-        for attempt in range(200):
-            d, side = rng.uniform(*band) if attempt < 100 else rng.uniform(1.3, 9.0), rng.uniform(-0.42, 0.42) if seen else rng.uniform(-1.2, 1.2)
-            x, y = eye[0] + d * math.sin(side), eye[1] + d * math.cos(side)
-            if d < r + 0.95 or abs(side) < 0.5 and d < near + 1.0 and abs(side) < math.atan2(r, d) + 0.05 and rng.random() < 0.8:
-                continue
-            if inside(x, y, r) and all(apart((x, y), q) > r + q[2] + 0.95 for q in fixed) and all(apart((x, y), q) > r + 0.5 for m in movers for q in m):
-                return x, y
-        return None
-
-    places = []
-    if in_view:
-        for what in list(wanted):
-            if at := spot(*what, True):
-                places.append((what, at, True))
-                fixed.append((*at, TOWER_ROOM[what[1]]))
-                wanted.remove(what)
-                break
-    for what in wanted:
-        if at := spot(*what, False):
-            places.append((what, at, False))
-            fixed.append((*at, TOWER_ROOM[what[1]]))
-    for (color, kind), (x, y), seen in places:
-        root, lit = empty('obj-tower-root'), rng.random() > 0.15
-        model = dict(base='steps', outpost='square')[kind] if held else dict(base='taper', outpost='round')[kind]
-        objs.update(items=[], panels=[])
-        tower(rng, root, kind, color, lit, model)
-        yaw = math.atan2(eye[1] - y, eye[0] - x) + math.pi / 2 + (rng.uniform(-1.0, 1.0) if rng.random() < 0.5 else rng.uniform(-math.pi, math.pi))
-        root.location, root.rotation_euler.z = (x, y, 0.0), yaw
-        spin = rng.choice((-1, 1)) * rng.uniform(0.5, 4.0) if kind == 'outpost' and rng.random() < 0.5 else 0.0
-        w = dict(id=len(seq['towers']) + 1, root=root, kind=kind, model=model, color=color, lit=lit, type='old' if STICKER else 'led', spin=spin, yaw=yaw, panels=[e[6] for e in objs['panels']], entries=list(objs['panels']), seen=seen,
-                 path=motion.Path(x, y, 0.0, motion.Blend([0.0], [(0.0, 0.0)]), still), plane=None, track=[(x, y)] * len(times), high=0.6)
-        bpy.context.view_layer.update()
-        record.measure(w)
-        seq['towers'].append(w)
-
-
 def sequence_scene(rng, room):
     """Robots on paths, walls, posts and ramps between them, and a moving camera; returns pending."""
     length, jump = (SEQUENCE - 1) * FRAME_S, FRAME_S > 0.1
@@ -2826,9 +2761,6 @@ def sequence_scene(rng, room):
     if CLOSE and not jump and not twins:
         stand_close(eye, lambda q: inside(*q, 0.45) and apart(q, eye) > clearance and all(apart(q, f) > f[2] + 0.48 for f in fixed), times)
 
-    place_towers(eye, near, inside, fixed, movers, times)
-    pending += [e for w in seq['towers'] for e in w['entries']]
-
     # Camera: height, lens and mount angle stay. In 60% it drives and follows a robot, sweeps or looks away and back.
     live = [q for q in seq['bots'] if q['bot']['lit']] or seq['bots']
     clear = lambda q, k: all(apart(q, f) > f[2] + 0.3 for f in fixed) and all(apart(q, m[k]) > clearance for m in movers)
@@ -2865,11 +2797,8 @@ def sequence_scene(rng, room):
         return motion.Path(*eye, 0.0, still, motion.Blend([0.0], [(0.0,)]))
 
     moving, seq['eye'], seq['looks'] = rng.random() < 0.60, [], []
-    aims, shown = random.Random(f'{a.seed}-{cur_scene_idx}-tower-aim'), [w for w in seq['towers'] if jump or w['seen']]
     for n in range(SEQUENCE if jump else 1):
         target = rng.choice(seq['bots']) if seq['bots'] and (jump or rng.random() < 0.3) else live[0] if live else None
-        if shown and aims.random() < (0.35 if target else 0.85):
-            target = aims.choice(shown)
         seq['eye'].append(viewpoint(rng, n * FRAME_S, target) if jump else camera(rng, moving))
         mode = 'ahead' if not target or not (moving or jump) else 'follow' if jump else rng.choices(('follow', 'sweep', 'glance'), (60, 22, 18) if lap is None or SEQUENCE > 16 else (80, 12, 8))[0]
         cut = rng.random() < 0.10  # near the side of the picture
@@ -3043,7 +2972,7 @@ def sequence_eye(n, t):
 
     def bearing(at, when):
         q = at['path'].at(when)
-        p = at['plane'].matrix_world @ Vector((q['x'], q['y'], 0.2)) if at['plane'] else Vector((q['x'], q['y'], at.get('high', 0.2)))
+        p = at['plane'].matrix_world @ Vector((q['x'], q['y'], 0.2)) if at['plane'] else Vector((q['x'], q['y'], 0.2))
         c = path.at(when)
         return math.atan2(p.y - c['y'], p.x - c['x']), math.atan2(p.z - look['z'], math.hypot(p.x - c['x'], p.y - c['y']))
     middle = seq['length'] / 2 if not seq['jump'] else t
@@ -3069,8 +2998,7 @@ def sequence_eye(n, t):
 def sequence_view(n, pending, img_w, img_h):
     """Pose everything for picture n with the movement of its exposure; returns labels, truth, hfov and a note."""
     t, which = n * FRAME_S, n if seq['jump'] else 0
-    turning = [w for w in seq.get('towers', ()) if w['spin']]
-    for o in [cam] + [w['root'] for w in turning] + [o for q in seq['bots'] for o in (q['bot']['root'], q['bot']['yaw'], *(w[0] for w in q['rolls']))]:
+    for o in [cam] + [o for q in seq['bots'] for o in (q['bot']['root'], q['bot']['yaw'], *(w[0] for w in q['rolls']))]:
         o.animation_data_clear()
     cam.data.lens = 36 / (2 * math.tan(math.radians(seq['hfov'] / 2)))
     hints = None
@@ -3081,9 +3009,6 @@ def sequence_view(n, pending, img_w, img_h):
         cam.rotation_euler = euler
         cam.keyframe_insert(data_path='location', frame=frame)
         cam.keyframe_insert(data_path='rotation_euler', frame=frame)
-        for w in turning:
-            w['root'].rotation_euler = 0, 0, w['yaw'] + w['spin'] * when
-            w['root'].keyframe_insert(data_path='rotation_euler', frame=frame)
         for q in seq['bots']:
             q['bot']['motion'] = sequence_robot(q, when)
             root = q['bot']['root']
