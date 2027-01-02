@@ -298,6 +298,10 @@ pub struct Profile {
     /// clips with a driving camera in which it starts, stops or reverses (`brisk`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub camera: BTreeMap<String, f64>,
+    /// With `sequence`: crowded clips, and shares of them whose first robot changes or reverses its spin in the clip (`spin`)
+    /// and whose camera looks away from it and back (`leave`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weak: BTreeMap<String, f64>,
     /// Objects views with 7 to 36% of the frame at full white.
     #[serde(default)]
     pub overexposed: bool,
@@ -539,10 +543,14 @@ impl Config {
                     .iter()
                     .flatten()
                     .any(|v| !(0.0..=1.0).contains(v))
-                || (p.close.is_some() || p.touch.is_some() || !p.fields.is_empty() || !p.camera.is_empty()) && p.sequence.is_none()
+                || (p.close.is_some() || p.touch.is_some() || !p.fields.is_empty() || !p.camera.is_empty() || !p.weak.is_empty())
+                    && p.sequence.is_none()
                 || p.camera
                     .iter()
                     .any(|(k, v)| !["standing", "driving", "brisk"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
+                || p.weak
+                    .iter()
+                    .any(|(k, v)| !["spin", "leave"].contains(&k.as_str()) || !(0.0..=1.0).contains(v))
                 || ["standing", "driving"].iter().filter_map(|k| p.camera.get(*k)).sum::<f64>() > 1.0
                 || p.fields.values().sum::<f64>() > 1.0
                 || p.fields

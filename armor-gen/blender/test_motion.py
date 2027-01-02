@@ -48,6 +48,34 @@ class Motion(unittest.TestCase):
             self.assertLessEqual(max(abs(q[2][0]) for q in seen), 40.0 + 1e-6)
             self.assertLess(min(abs(first + q[0][0]) for q in seen), 0.05)
 
+    def test_spin_changes_in_the_clip(self):
+        flips = 0
+        for seed in range(200):
+            rng = random.Random(seed)
+            length = rng.choice((0.25, 1.05, 4.0))
+            spin = motion.turning_rates(rng, length)
+            seen = [spin.at(length * i / 200) for i in range(201)]
+            self.assertLessEqual(max(abs(q[1][0]) for q in seen), 10.0 + 1e-9)
+            self.assertLessEqual(max(abs(q[2][0]) for q in seen), motion.SPIN_A_MAX + 1e-9)
+            self.assertGreater(max(abs(q[2][0]) for q in seen), 0.1)
+            flips += min(q[1][0] for q in seen) < 0 < max(q[1][0] for q in seen)
+        self.assertGreater(flips, 110)
+
+    def test_head_leaves_and_comes_back(self):
+        for seed in range(200):
+            rng = random.Random(seed)
+            length, side = rng.choice((1.05, 4.0)), rng.choice((-1, 1))
+            turn = motion.away_rates(rng, length, side)
+            seen = [turn.at(length * i / 400) for i in range(401)]
+            angles = [side * q[0][0] for q in seen]
+            self.assertLessEqual(max(abs(q[2][0]) for q in seen), 40.0 + 1e-6)
+            self.assertLessEqual(max(abs(q[1][0]) for q in seen), 6.0 + 1e-9)
+            self.assertAlmostEqual(angles[0], 0.0)
+            self.assertGreater(max(angles), 0.89)
+            away = next(i for i, angle in enumerate(angles) if angle > 0.85)
+            self.assertLess(min(angles[away:]), 0.05)
+            self.assertGreater(min(angles), -1e-6)
+
     def test_wheels_roll_without_slipping(self):
         straight = motion.Path(0.0, 0.0, 0.7, motion.Blend([0.0], [(2 * math.cos(0.7), 2 * math.sin(0.7))]), motion.Blend([0.0], [(0.0,)]))
         self.assertAlmostEqual(self.turned(straight, (0.2, 0.2), (1, 0), (1, 0)), 2 * 0.5 / 0.1, places=3)

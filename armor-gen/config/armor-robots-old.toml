@@ -190,6 +190,36 @@ robots = ["known"]
 sequence = 1080
 depth = 1.0
 fours = 0.63
+[profiles.weak16]
+bright = true
+robots = ["known"]
+sequence = 16
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.9
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.5 }
+[profiles.weak64]
+bright = true
+robots = ["known"]
+sequence = 64
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.4, arcc_s2 = 0.2 }
+close = 0.8
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.6, leave = 0.35 }
+[profiles.weak_long]
+bright = true
+robots = ["known"]
+sequence = 240
+depth = 1.0
+fours = 0.63
+fields = { arcc_2026 = 0.25, arcc_s2 = 0.15 }
+close = 0.7
+camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }
+weak = { spin = 0.6, leave = 0.5 }
 
 [[splits]]
 name = "old_first_still"
@@ -310,3 +340,21 @@ name = "old_show"
 profile = "show"
 count = 1080
 seed = 6900
+
+[[splits]]
+name = "old_weak16"
+profile = "weak16"
+count = 12800
+seed = 6026
+
+[[splits]]
+name = "old_weak64"
+profile = "weak64"
+count = 25600
+seed = 6027
+
+[[splits]]
+name = "old_weak_long"
+profile = "weak_long"
+count = 9600
+seed = 6028

@@ -130,6 +130,9 @@ never trained on.
 - `camera = { standing = 0.07, driving = 0.12, brisk = 0.33 }` (profile): shares of clips whose head swings at 1-6 rad/s while the
   camera stands or drives, and the share of clips with a driving camera in which it starts, stops or reverses at up to 3 m/s^2.
   The head swings past a robot, or onto it, follows it, looks away and comes back. Ordinary clips add some fast turns of their own.
+- `weak = { spin = 0.6, leave = 0.35 }` (profile): clips with more robots, and shares of them whose first robot changes or reverses its
+  spin in the clip, and whose camera looks away from it until it is out of view and comes back. With `close` near 1 most clips also have
+  a robot half hidden behind another.
 - `fields = { arcc_2026 = 0.4 }` (profile): share of scenes on a real field, standing in a hall. `blender/fields.py` finds the free
   floor and sight lines from the mesh; robots drive up to 4 m/s there and steer around walls in clips over 1.5 s. The record's `place`
   names the field, `hall` or `room`, and `T_world_field` its pose. `arcc_s2` comes with the sim assets. `arcc_2026` is not in this

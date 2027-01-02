@@ -82,6 +82,7 @@ MB_P = PROFILE.get('motion_blur_p', 0.22)
 FOURS, CLOSE = PROFILE.get('fours') or 0.0, PROFILE.get('close') or 0.0
 GLOW = PROFILE.get('glow') or 0.0  # share of scenes whose LED panels glow in their dark part, see glow_look()
 CAMERA = PROFILE.get('camera') or {}  # shares of clips with a fast head, `standing` or `driving`, and of driving ones that are `brisk`
+WEAK = PROFILE.get('weak') or {}  # crowded clips; shares whose first robot changes its `spin`, and whose camera looks away and back (`leave`)
 MB_SCALE = PROFILE.get('motion_blur_scale', 1.0)
 EXPO_OFF = PROFILE.get('exposure_offset') or [0.0, 0.0]
 OCCLUDER_P = PROFILE.get('occluder_p')
@@ -2546,7 +2547,7 @@ def apart(p, q):
     return math.hypot(p[0] - q[0], p[1] - q[1])
 
 
-SEQ_ROBOTS = (3, 24, 26, 20, 15, 12)  # chances of 0 to 5 robots in %; walls, edges and crowding leave fewer in view
+SEQ_ROBOTS = (3, 4, 30, 32, 20, 14) if WEAK else (3, 24, 26, 20, 15, 12)  # chances of 0 to 5 robots in %; walls, edges and crowding leave fewer in view
 
 
 SEQ_BANDS = ((0.85, 2.0), (2.0, 4.0), (4.0, 6.0), (6.0, 8.0))
@@ -2749,6 +2750,10 @@ def sequence_scene(rng, room):
                 break
         else:
             continue
+        own = random.Random(f'{a.seed}-{cur_scene_idx}-spin')
+        if WEAK and i == 0 and not parked and own.random() < WEAK.get('spin', 0.0):
+            path.spin, turning = motion.turning_rates(own, length), 'turned'
+            path.s0 = path.spin.at(0.0)[0]
         robot, entries = make_robot((0, 0, 0), 0.0, cls // 4, cls, rng, on, parent=ramp)
         pending.extend(entries)
         bot = bots[-1]
@@ -2820,6 +2825,10 @@ def sequence_scene(rng, room):
             catch = own.random() < (0.5 if head == 'driving' else 0.25)
             look['first'], look['turn'] = motion.head_rates(own, length, catch, brisk or own.random() < 0.5)
             look['mode'] = 'catch' if catch else 'swing'
+    own = random.Random(f'{a.seed}-{cur_scene_idx}-leave')
+    if WEAK and live and not jump and own.random() < WEAK.get('leave', 0.0):
+        look = seq['looks'][0]
+        look.update(mode='catch', target=live[0], first=0.0, turn=motion.away_rates(own, length, math.copysign(1.0, look['off'][0])))
     seq.update(id=f"{SPLIT['name']}-{cur_scene_idx:06d}", hfov=rng.uniform(66.5, 71.5), twins=twins)
     # Walls may hide the first robot for a while, never for most of the time.
     if live and not jump:

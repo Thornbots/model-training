@@ -140,6 +140,38 @@ def spin_rates(rng, length, top=2 * 2 * math.pi, always=False):
     return kind, knots(rng, length, lambda: (rng.choice((-1, 1)) * rng.uniform(0.2 * top, top) if always else rng.uniform(-top, top),), SPIN_A_MAX, kind == 'steady')
 
 
+def turning_rates(rng, length, top=10.0):
+    """A spin that changes again and again, seven times in ten into the other direction; the first change is well inside the clip."""
+    rates, hard = [rng.choice((-1, 1)) * rng.uniform(0.2, 1.0) * top], rng.uniform(0.5, 0.97) * SPIN_A_MAX
+    middle = rng.uniform(0.25, 0.75) * min(length, 1.5)
+    times = []
+    while not times or times[-1] < length:
+        old = rates[-1]
+        new = -math.copysign(rng.uniform(0.2, 1.0) * top, old or rng.choice((-1, 1))) if rng.random() < 0.7 else rng.choice((0.0, math.copysign(rng.uniform(0.1, 1.0) * top, old)))
+        span = max(0.15, 1.5 * abs(new - old) / hard)
+        start = times[-1] + rng.uniform(0.05, 0.5) if times else middle - span / 2
+        times += [start, start + span]
+        rates += [new] if len(times) == 2 else [old, new]
+    return Blend(times, [(v,) for v in rates])
+
+
+def away_rates(rng, length, side):
+    """Turn rates of a head that looks at its aim, away to `side` until the aim is out of view, and back; long clips repeat it."""
+    times, rates = [-0.1], [(0.0,)]
+    while times[-1] < length:
+        far, limit = rng.uniform(0.9, 1.35), rng.uniform(28.0, 40.0)
+        rate = min(rng.uniform(3.5, 6.0), 0.99 * math.sqrt(far * limit / 1.5))
+        ease = 1.5 * rate / limit
+        swing = far / rate + ease
+        left = max(0.1, min(length - max(0.0, times[-1]), 4.0) - 2 * swing)
+        rest = rng.uniform(0.1, 0.4) * left, rng.uniform(0.1, 0.5) * left
+        for turn, wait in zip((side * rate, -side * rate), rest):
+            t = max(0.0, times[-1]) + wait
+            times += [t, t + ease, t + swing - ease, t + swing]
+            rates += [(0.0,), (turn,), (turn,), (0.0,)]
+    return Blend(times, rates)
+
+
 def brisk_rates(rng, length, top=3.0, limit=3.0):
     """Start, stop or reverse along one line, again and again; the first change is in the middle of the first second or so."""
     way, speed, hard = rng.uniform(-math.pi, math.pi), rng.uniform(0.3, 1.0) * top, rng.uniform(0.5, 1.0) * limit
