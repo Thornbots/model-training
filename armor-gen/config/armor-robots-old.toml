@@ -278,13 +278,13 @@ seed = 6104
 [[splits]]
 name = "old_clip_known"
 profile = "clip_known"
-count = 1560
+count = 3960
 seed = 6105
 
 [[splits]]
 name = "old_clip_new"
 profile = "clip_new"
-count = 1560
+count = 3960
 seed = 6106
 
 [[splits]]
