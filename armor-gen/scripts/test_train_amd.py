@@ -18,6 +18,23 @@ class Workarounds(unittest.TestCase):
             p = mock.patch.object(F, name, getattr(F, name))
             p.start()
             self.addCleanup(p.stop)
+        cudnn = torch.backends.cudnn
+        self.addCleanup(setattr, cudnn, 'depthwise_kernel', getattr(cudnn, 'depthwise_kernel', 'auto'))
+        self.set_rocm('7.2.0')
+
+    def set_rocm(self, version):
+        p = mock.patch.object(torch.version, 'rocm', version, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_new_build_only_changes_depthwise_kernels(self):
+        conv, norm = F.conv2d, F.batch_norm
+        self.set_rocm('10.2.0')
+        for arch in ('gfx1030', 'gfx1200'):
+            self.assertEqual(train_amd.apply_workarounds(arch), ["PyTorch's own depthwise kernels"])
+        self.assertEqual(torch.backends.cudnn.depthwise_kernel, 'native')
+        self.assertIs(F.conv2d, conv)
+        self.assertIs(F.batch_norm, norm)
 
     def test_each_card_gets_its_own(self):
         conv, norm = F.conv2d, F.batch_norm

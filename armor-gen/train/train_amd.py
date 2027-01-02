@@ -39,8 +39,16 @@ def native_batch_norm(batch_norm):
     return wrapped
 
 
+def rocm_version():
+    version = getattr(torch.version, 'rocm', None) or '0.0'  # torch.version.hip counts differently: 7.17 in ROCm 10.2
+    return tuple(int(n) for n in version.split('.')[:2])
+
+
 def apply_workarounds(arch):
     """Patch torch for a card such as 'gfx1200' and return what was changed."""
+    if rocm_version() >= (10, 2):  # tested build: none of the older workarounds, but MIOpen's depthwise kernels are slow
+        torch.backends.cudnn.depthwise_kernel = 'native'
+        return ["PyTorch's own depthwise kernels"]
     done = []
     if arch.startswith('gfx103'):  # MIOpen's batch norm needs a C++ header that the wheel lacks
         F.batch_norm = native_batch_norm(F.batch_norm)
