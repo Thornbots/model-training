@@ -1,0 +1,7 @@
+5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 all https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz
+ed7412d6f9ea11ad4512dc53515d78b368bfbea5aee2f64ea02e2596ac7b6992 all https://download-r2.pytorch.org/whl/rocm10.2/torch-2.16.0%2Brocm10.2-cp312-cp312-manylinux_2_28_x86_64.whl
+cea198e23587cbab3ca3493aaa9878f0820e709deba56a93e0d48aaeae865767 all https://download-r2.pytorch.org/whl/rocm10.0/torchvision-0.29.2%2Brocm10.0-py3-none-manylinux_2_28_x86_64.whl
+0245a694c7551a317a78666f2fc518c87b40d9fb64e2d76f1f0efa165e579428 all https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-core/rocm_sdk_core-10.2.0-py3-none-linux_x86_64.whl
+8b75768f43dc372e1b36dd2fbfe0f82add1d06780a08d09addf445b42366441e all https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-libraries/rocm_sdk_libraries-10.2.0-py3-none-linux_x86_64.whl
+7732069dcff4c649b6a6b4e80cbe810eb57dfe6ddd9dc5dc546e44664389752a gfx1200 https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1200/rocm_sdk_device_gfx1200-10.2.0-py3-none-linux_x86_64.whl
+3d4fd9b45a4bb972d8a06dc47f15766363e8ec99e11a73117e64a36bbeb3e7fb gfx1030 https://stable.repo.amd.com/rocm/core/whl-next/rocm-sdk-device-gfx1030/rocm_sdk_device_gfx1030-10.2.0-py3-none-linux_x86_64.whl

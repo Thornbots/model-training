@@ -87,6 +87,7 @@ placeholders to revisit when it exists.
   [26-mid-season-model-v3](docs/26-mid-season-model-v3.md),
   [26-mid-season-model-v4](docs/26-mid-season-model-v4.md)
 - [Retraining for the new armor face](docs/new-armor-face.md)
+- [Training on AMD cards](docs/amd-training.md)
 
 ## Legacy (YOLO11)
 
