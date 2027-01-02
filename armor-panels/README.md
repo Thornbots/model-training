@@ -21,11 +21,12 @@ On macOS with Homebrew, run `export LIBRARY_PATH=$(brew --prefix)/lib` first.
 | Left, Right | other number |
 | C, Space | red or blue |
 | S | dot matrix or sticker |
-| H | half size |
+| H | real, half or quarter size; Shift+H goes the other way |
 | F | full screen or window |
 | Q, Esc | quit |
 
-At half size, a panel 2 m from the camera looks as big as a real one at 4 m.
+At half size, a panel 2 m from the camera looks as big as a real one at 4 m. At quarter size it looks like one at 8 m.
+The program says so in a corner for 2 seconds when the size changes.
 
 ## Check the size once
 

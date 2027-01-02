@@ -1,14 +1,27 @@
 //! Armor panels in real size. The mouse, scrolling and pinching do nothing, so the size can't change by accident.
 mod draw;
+mod label;
 mod panels;
 mod screen;
+mod size;
 
 use draw::{Art, Picture};
 use panels::Move;
 use sdl2::{
-    event::Event, keyboard::Keycode as K, pixels::Color, pixels::PixelFormatEnum, rect::Rect, surface::Surface, video::FullscreenType as F,
+    event::Event,
+    keyboard::{Keycode as K, Mod},
+    pixels::Color,
+    pixels::PixelFormatEnum,
+    rect::Rect,
+    surface::Surface,
+    video::FullscreenType as F,
 };
-use std::{error::Error, path::PathBuf};
+use size::Size;
+use std::{
+    error::Error,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 const USAGE: &str = "armor-panels [--px-per-mm NUMBER] [--decals FOLDER] [--save FOLDER]
 
@@ -16,7 +29,9 @@ const USAGE: &str = "armor-panels [--px-per-mm NUMBER] [--decals FOLDER] [--save
 --decals     the stickers' pictures (install.sh fetches them)
 --save       write all panels as PNG files instead of showing them; needs --px-per-mm
 
-Keys: Left and Right: number. C or Space: color. S: dot matrix or sticker. H: half size. F: full screen. Q or Esc: quit.";
+Keys: Left and Right: number. C or Space: color. S: dot matrix or sticker. H: real, half or quarter size (Shift+H: back). F: full screen. Q or Esc: quit.";
+
+const LABEL_TIME: Duration = Duration::from_secs(2);
 
 struct Args {
     px_per_mm: Option<f64>,
@@ -93,8 +108,9 @@ fn show(art: &Art, fixed: Option<f64>) -> Result<(), Box<dyn Error>> {
     sdl.mouse().show_cursor(false);
     let mut events = sdl.event_pump()?;
     let all = panels::all();
-    let (mut at, mut half, mut px_per_mm) = (0, false, 0.0);
-    let mut drawn: Option<((usize, bool, f64), Picture)> = None;
+    let (mut at, mut size, mut px_per_mm) = (0, Size::Real, 0.0);
+    let mut label_until: Option<Instant> = None;
+    let mut drawn: Option<((usize, Size, f64), Picture)> = None;
     loop {
         let mut target = window.surface(&events)?;
         let (w, h) = target.size();
@@ -104,20 +120,35 @@ fn show(art: &Art, fixed: Option<f64>) -> Result<(), Box<dyn Error>> {
         } else if let Some(s) = found.filter(|_| px_per_mm == 0.0 || is_full(window.fullscreen_state())) {
             px_per_mm = s.px_per_mm(w);
         }
-        let want = (at, half, px_per_mm);
+        let want = (at, size, px_per_mm);
         if drawn.as_ref().is_none_or(|d| d.0 != want) {
-            drawn = Some((want, art.draw(all[at], if half { px_per_mm / 2.0 } else { px_per_mm })));
+            drawn = Some((want, art.draw(all[at], px_per_mm / size.times_farther())));
         }
         let picture = &mut drawn.as_mut().expect("drawn above").1;
         let (pw, ph) = (picture.width as u32, picture.height as u32);
         target.fill_rect(None, Color::BLACK)?;
         let to = Rect::new((w as i32 - pw as i32) / 2, (h as i32 - ph as i32) / 2, pw, ph);
         Surface::from_data(&mut picture.rgb, pw, ph, pw * 3, PixelFormatEnum::RGB24)?.blit(None, &mut target, to)?;
+        let left = label_until
+            .map(|t| t.saturating_duration_since(Instant::now()))
+            .filter(|t| !t.is_zero());
+        if left.is_some() {
+            for (x, y, side) in label::squares(size.label()) {
+                target.fill_rect(Rect::new(x, y, side, side), Color::GRAY)?;
+            }
+        }
         target.finish()?;
-        let step = match events.wait_event() {
+        let event = match left {
+            // A millisecond more, so that the label's time is over when we draw again.
+            Some(t) => events.wait_event_timeout(t.as_millis() as u32 + 1),
+            None => Some(events.wait_event()),
+        };
+        let Some(event) = event else { continue };
+        let step = match event {
             Event::Quit { .. } => return Ok(()),
             Event::KeyDown {
                 keycode: Some(key),
+                keymod,
                 repeat: false,
                 ..
             } => match key {
@@ -127,7 +158,12 @@ fn show(art: &Art, fixed: Option<f64>) -> Result<(), Box<dyn Error>> {
                 K::Left => Move::Previous,
                 K::S => Move::Kind,
                 K::H => {
-                    half = !half;
+                    size = if keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) {
+                        size.larger()
+                    } else {
+                        size.smaller()
+                    };
+                    label_until = Some(Instant::now() + LABEL_TIME);
                     continue;
                 }
                 K::F => {

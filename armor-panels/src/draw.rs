@@ -364,7 +364,7 @@ fn read_decal(path: &Path) -> Result<Decal, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panels::all;
+    use crate::{panels::all, size::Size};
 
     /// Stands in for the real decals, which aren't in the repository.
     fn art() -> Art {
@@ -399,8 +399,10 @@ mod tests {
             assert_eq!((p.width, p.height), size, "{name}");
             assert_eq!(p.rgb.len(), p.width * p.height * 3);
         }
-        let half = draw("dot-matrix-3-red", k / 2.0);
-        assert_eq!((half.width, half.height), (394, 349));
+        for (size, pixels) in [(Size::Real, (788, 699)), (Size::Half, (394, 349)), (Size::Quarter, (197, 175))] {
+            let p = draw("dot-matrix-3-red", k / size.times_farther());
+            assert_eq!((p.width, p.height), pixels);
+        }
     }
 
     #[test]

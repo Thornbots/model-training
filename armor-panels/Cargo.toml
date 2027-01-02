@@ -6,6 +6,7 @@ description = "Shows armor panels in real size on a screen, to hold up to a came
 publish = false
 
 [dependencies]
+font8x8 = "0.3"
 png = "0.17"
 sdl2 = "0.37"
 toml = "1"
