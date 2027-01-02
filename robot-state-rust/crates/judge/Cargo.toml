@@ -1,0 +1,13 @@
+[package]
+name = "judge"
+version.workspace = true
+edition.workspace = true
+description = "Runs a v1.2 network over judging clips and writes its guesses beside the truth, as the Python judge does"
+
+[dependencies]
+data = { path = "../data" }
+net = { path = "../net" }
+saves = { path = "../saves" }
+tch.workspace = true
+rayon.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }

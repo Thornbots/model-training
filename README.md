@@ -82,6 +82,7 @@ placeholders to revisit when it exists.
 - [armor-gen](armor-gen/README.md): config-driven panel models (glTF), Blender renders,
   label check and the [release gate](armor-gen/README.md#release-gate); used from v4 on
 - [Armor Panels](armor-panels/README.md): shows panels in real size on a screen, to test a detector with a real camera
+- [robot-state-rust](robot-state-rust/README.md): judges a robot-state v1.2 network over rendered clips, without Python
 - [Synthetic v8 pipeline](synthetic-v8/README.md): render, label check, splits, train, evaluate (v3)
 - Models: [26-mid-season-model](docs/26-mid-season-model.md) (v1),
   [26-mid-season-model-v3](docs/26-mid-season-model-v3.md),

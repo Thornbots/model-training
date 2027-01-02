@@ -1,0 +1,9 @@
+[package]
+name = "saves"
+version.workspace = true
+edition.workspace = true
+description = "Reads PyTorch's save files without Python"
+
+[dependencies]
+tch.workspace = true
+zip = { version = "2.6", default-features = false }
